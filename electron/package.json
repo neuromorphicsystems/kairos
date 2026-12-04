@@ -1,0 +1,62 @@
+{
+    "name": "kairos",
+    "productName": "Kairos",
+    "version": "0.1.0",
+    "description": "Event camera acquisition and recording",
+    "author": "International Centre for Neuromorphic Systems",
+    "homepage": "https://github.com/neuromorphicsystems/kairos",
+    "license": "MIT",
+    "private": true,
+    "main": "main.js",
+    "scripts": {
+        "start": "electron .",
+        "package": "electron-builder --publish never"
+    },
+    "devDependencies": {
+        "electron": "44.3.0",
+        "electron-builder": "26.15.3"
+    },
+    "build": {
+        "appId": "org.neuromorphicsystems.kairos",
+        "productName": "Kairos",
+        "artifactName": "${productName}-${os}-${arch}.${ext}",
+        "icon": "icon.png",
+        "directories": {
+            "output": "dist"
+        },
+        "files": [
+            "main.js",
+            "package.json",
+            "preload.js"
+        ],
+        "extraResources": [
+            {
+                "from": "resources",
+                "to": "."
+            }
+        ],
+        "mac": {
+            "target": [
+                "dmg",
+                "zip"
+            ],
+            "category": "public.app-category.utilities",
+            "identity": "-",
+            "hardenedRuntime": false,
+            "icon": "icon.icon"
+        },
+        "linux": {
+            "target": [
+                "AppImage",
+                "deb"
+            ],
+            "category": "Science",
+            "maintainer": "International Centre for Neuromorphic Systems"
+        },
+        "win": {
+            "target": [
+                "nsis"
+            ]
+        }
+    }
+}

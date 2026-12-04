@@ -1,3 +1,24 @@
+# Download
+
+- macOS: [Apple Silicon](https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-mac-arm64.dmg), [Intel](https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-mac-x64.dmg)
+- Windows: [x64](https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-win-x64.exe), [ARM64](https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-win-arm64.exe)
+- Debian and Ubuntu:
+
+    ```sh
+    curl -fLO https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-linux-$(dpkg --print-architecture).deb
+    sudo apt install ./Kairos-linux-$(dpkg --print-architecture).deb
+    ```
+
+- Other Linux distributions (the AppImage needs FUSE 2):
+
+    ```sh
+    curl -fLo Kairos.AppImage https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-linux-$(uname -m | sed s/aarch64/arm64/).AppImage
+    chmod +x Kairos.AppImage
+    ./Kairos.AppImage
+    ```
+
+The macOS application is not notarized. Open it with right click > Open the first time, or allow it in System Settings > Privacy & Security. The Windows installer is not signed. If Windows protects your PC, select More info > Run anyway. On Linux, Kairos asks for an administrator password at first start to install the udev rules that give it access to USB cameras.
+
 # Build from source
 
 1. Install rust (https://rustup.rs) and node (https://formulae.brew.sh/formula/node).
@@ -36,6 +57,30 @@
     - ...to a file in _./src_, stop the server and run `cargo run --release` again.
     - ...to a file in _./ui/src_, refresh the browser window (`npm run watch` automatically rebuilds _./ui/build/index.html_ when it detects source changes).
     - ...to a file in _./ui/extension_, stop the watcher and run `npm run watch` again (extension files are only compiled when the watcher starts).
+
+# Desktop application
+
+The _./electron_ directory wraps the server and the interface in a desktop application. Like the server, it stores recordings in _kairos-data_ in the user's home directory.
+
+1. Build the interface and the server (see above).
+
+2. Package the application (the installers are written to _./electron/dist_).
+
+    ```sh
+    cd electron
+    mkdir -p resources
+    cp ../target/release/kairos resources/
+    npm install
+    npm run package
+    ```
+
+    On macOS, packaging requires Xcode 26 or later to compile the icon (_./electron/icon.icon_, an Icon Composer file). If `xcode-select -p` points to the command line tools, run `sudo xcode-select --switch /Applications/Xcode.app` or prefix the command with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
+
+    Run `npm start` instead of `npm run package` to run the application without packaging it.
+
+Pushing a tag that starts with `v` builds the installers for Linux, macOS, and Windows with GitHub Actions and attaches them to a GitHub release (see _Download_ above).
+
+On Linux, Kairos needs _/etc/udev/rules.d/65-neuromorphic-drivers.rules_ to access USB cameras. If the file is missing, the desktop application asks for an administrator password with pkexec at startup, writes the output of `kairos --udev-rules` to it, and reloads the udev rules, so connected cameras work without replugging them. `kairos --udev-rules` prints `neuromorphic_drivers::UDEV_RULES`, hence the rules match the neuromorphic-drivers version in _Cargo.lock_.
 
 # Workspace
 

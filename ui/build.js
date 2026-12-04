@@ -24,8 +24,16 @@ const cargoOutput = child_process.spawnSync(
 if (cargoOutput.error != null) {
     throw cargoOutput.error;
 }
+const vendoredWasmBindgen = path.join(
+    "extension",
+    "tools",
+    "bin",
+    process.platform === "win32" ? "wasm-bindgen.exe" : "wasm-bindgen",
+);
 const wasmOutput = child_process.spawnSync(
-    path.join("tools", "bin", "wasm-bindgen"),
+    fs.existsSync(vendoredWasmBindgen)
+        ? path.join("tools", "bin", "wasm-bindgen")
+        : "wasm-bindgen",
     [
         path.join("target", "wasm32-unknown-unknown", "release", "extension.wasm"),
         "--out-dir",
@@ -82,7 +90,7 @@ const context = await esbuild.context({
     target: ["es2022"],
     format: "esm",
     write: false,
-    minify: process.env.MODE === "production",
+    minify: process.argv.includes("--production"),
     plugins: [
         sveltePlugin({
             compilerOptions: { css: "injected", runes: true },
@@ -122,7 +130,7 @@ const context = await esbuild.context({
                             target: ["es2022"],
                             format: "esm",
                             write: false,
-                            minify: process.env.MODE === "production",
+                            minify: process.argv.includes("--production"),
                             plugins: [
                                 wasmPlugin,
                                 {

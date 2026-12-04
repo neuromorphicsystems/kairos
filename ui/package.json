@@ -89,9 +89,9 @@
         ]
     },
     "scripts": {
-        "build": "MODE=production node build.js",
+        "build": "node build.js --production",
         "lint": "npx prettier --write . --ignore-path .gitignore && npx eslint --ignore-path .gitignore .",
-        "watch": "MODE=development node build.js --watch",
-        "watch-production": "MODE=production node build.js --watch"
+        "watch": "node build.js --watch",
+        "watch-production": "node build.js --production --watch"
     }
 }

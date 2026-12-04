@@ -1,0 +1,100 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  WASM_BINDGEN_VERSION: 0.2.126
+
+jobs:
+  build:
+    name: Build on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kairos
+      - uses: actions/checkout@v4
+        with:
+          repository: neuromorphicsystems/neuromorphic-drivers
+          path: neuromorphic-drivers
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            kairos
+            kairos/ui/extension
+      - name: Install Linux dependencies
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libusb-1.0-0-dev libudev-dev
+      - uses: cargo-bins/cargo-binstall@main
+      - name: Install wasm-bindgen
+        run: cargo binstall --no-confirm --force wasm-bindgen-cli@${{ env.WASM_BINDGEN_VERSION }}
+      - name: Build the user interface
+        working-directory: kairos/ui
+        run: |
+          npm ci
+          npm run build
+      - name: Build the backend
+        working-directory: kairos
+        run: cargo build --release
+      - name: Stage the backend
+        working-directory: kairos/electron
+        shell: bash
+        run: |
+          mkdir -p resources
+          if [ -f ../target/release/kairos.exe ]; then
+            cp ../target/release/kairos.exe resources/
+          else
+            cp ../target/release/kairos resources/
+          fi
+      - name: Select the latest Xcode
+        if: startsWith(matrix.os, 'macos')
+        run: sudo xcode-select --switch "$(ls -d /Applications/Xcode_*.app | grep -E '/Xcode_[0-9.]+\.app$' | sort -V | tail -n 1)"
+      - name: Package the application
+        working-directory: kairos/electron
+        run: |
+          npm ci
+          npx electron-builder --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kairos-${{ matrix.os }}
+          path: |
+            kairos/electron/dist/*.dmg
+            kairos/electron/dist/*.zip
+            kairos/electron/dist/*.AppImage
+            kairos/electron/dist/*.deb
+            kairos/electron/dist/*.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --generate-notes
