@@ -3,7 +3,6 @@ use crate::device;
 use crate::protocol;
 use crate::recordings;
 
-use neuromorphic_drivers::UsbDevice;
 use std::io::Write;
 
 const EVK4_ILLUMINANCE_ALPHA: f64 = 0.000000920554835579854387356562;
@@ -29,17 +28,84 @@ impl StreamId {
 
 #[derive(Clone)]
 pub enum RecordAction {
-    Continue,
     Start(String),
     Stop,
+    Triggered {
+        source: DeviceId,
+        serial: String,
+        timestamp: String,
+        name: String,
+    },
+    Released(DeviceId),
 }
 
 #[derive(Clone)]
 pub struct RecordConfiguration {
-    pub action: RecordAction,
+    pub actions: Vec<RecordAction>,
     pub lookback: protocol::Lookback,
     pub autostop: protocol::Autostop,
     pub autotrigger: protocol::Autotrigger,
+    pub trigger_others: bool,
+}
+
+#[derive(Default)]
+struct TriggerWindows {
+    own_reference_t: Option<u64>,
+    external_sources: Vec<DeviceId>,
+}
+
+impl TriggerWindows {
+    fn close_all(&mut self) -> bool {
+        self.external_sources.clear();
+        self.own_reference_t.take().is_some()
+    }
+
+    fn open_own(&mut self, t: u64) -> bool {
+        self.own_reference_t.replace(t).is_none()
+    }
+
+    fn open_external(&mut self, source: DeviceId) {
+        if !self.external_sources.contains(&source) {
+            self.external_sources.push(source);
+        }
+    }
+
+    fn close_external(&mut self, source: DeviceId) {
+        self.external_sources.retain(|id| *id != source);
+    }
+
+    fn autostop(&mut self, t: u64, autostop: &protocol::Autostop) -> bool {
+        if self
+            .own_reference_t
+            .is_some_and(|reference_t| autostop.enabled && t >= reference_t + autostop.duration_us)
+        {
+            self.own_reference_t = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.own_reference_t.is_some() || !self.external_sources.is_empty()
+    }
+}
+
+fn send_record_actions(
+    id_to_device: &std::collections::HashMap<DeviceId, DeviceProxy>,
+    source: DeviceId,
+    actions: &[RecordAction],
+) {
+    for (id, device) in id_to_device.iter() {
+        if *id != source {
+            device
+                .record_configuration
+                .lock()
+                .expect("record configuration mutex is poisoned")
+                .actions
+                .extend_from_slice(actions);
+        }
+    }
 }
 
 #[derive(Default, Clone)]
@@ -114,9 +180,8 @@ struct EventThreadState {
 pub struct Properties {
     pub name: String,
     pub serial: String,
-    pub speed: String,
-    pub bus_number: u8,
-    pub address: u8,
+    pub connection: String,
+    pub location: String,
 }
 pub struct Device {
     id: DeviceId,
@@ -171,7 +236,8 @@ impl<'a> Index<'a> {
                 data[25..33].copy_from_slice(&self.raw_length.to_le_bytes()); // 8
                 data[33..41].copy_from_slice(&state.t.to_le_bytes()); // 8
                 data[41..45].copy_from_slice(&state.overflows.to_le_bytes()); // 4
-                data[45..47].copy_from_slice(&state.previous_msb_t.to_le_bytes()); // 2
+                data[45..47]
+                    .copy_from_slice(&state.previous_msb_t.unwrap_or(u16::MAX).to_le_bytes()); // 2
                 data[47..49].copy_from_slice(&state.previous_lsb_t.to_le_bytes()); // 2
                 data[49..51].copy_from_slice(&state.x.to_le_bytes()); // 2
                 data[51..53].copy_from_slice(&state.y.to_le_bytes()); // 2
@@ -684,9 +750,16 @@ struct Autotrigger {
     threshold: f32,
 }
 
+#[derive(serde::Serialize)]
+struct CameraTrigger {
+    timestamp: String,
+    serial: String,
+}
+
 enum Trigger {
     Manual(String),
     Auto(Autotrigger),
+    Camera(CameraTrigger),
 }
 
 macro_rules! register {
@@ -750,7 +823,7 @@ macro_rules! register {
     }
 }
 
-register! { inivation_davis346, inivation_dvxplorer, prophesee_evk3_hd, prophesee_evk4 }
+register! { inivation_davis346, inivation_dvxplorer, prophesee_evk1_gen4, prophesee_evk3_hd, prophesee_evk4, centuryarks_vga, lucid_triton }
 
 impl Recording {
     // An adapter's internal variables are split into "constants" and "variables" (state)
@@ -814,11 +887,14 @@ impl Recording {
                 match trigger {
                     Trigger::Manual(_) => "manual",
                     Trigger::Auto(_) => "auto",
+                    Trigger::Camera(_) => "camera",
                 },
                 match trigger {
                     Trigger::Manual(datetime) => format!("timestamp = \"{datetime}\"\n"),
                     Trigger::Auto(autotrigger) =>
                         toml::to_string(&autotrigger).expect("TOML serialization failed"),
+                    Trigger::Camera(camera_trigger) =>
+                        toml::to_string(&camera_trigger).expect("TOML serialization failed"),
                 },
             );
             metadata_file.write_all(trigger_string.as_bytes())?;
@@ -897,9 +973,20 @@ impl Drop for Recording {
     }
 }
 
+fn recording_datetime<'a>(
+    lookback: &'a Option<Lookback>,
+    now: &'a chrono::DateTime<chrono::Local>,
+) -> &'a chrono::DateTime<chrono::Local> {
+    match unwrap_non_empty_lookback(lookback) {
+        Some(lookback) => &lookback.items[lookback.read_index].datetime,
+        None => now,
+    }
+}
+
 fn create_new_recording(
     lookback: &Option<Lookback>,
     now: &chrono::DateTime<chrono::Local>,
+    timestamp: &str,
     name: &str,
     adapter: &neuromorphic_drivers::Adapter,
     properties: &Properties,
@@ -907,7 +994,6 @@ fn create_new_recording(
     device: &neuromorphic_drivers::Device,
     event_thread_state: &std::sync::Arc<std::sync::Mutex<EventThreadState>>,
     context: &std::sync::Arc<tokio::sync::Mutex<crate::Context>>,
-    autostop_reference_t: &mut u64,
     trigger: Trigger,
 ) -> Option<Recording> {
     let directory = {
@@ -924,15 +1010,11 @@ fn create_new_recording(
         }
         directory
     };
-    let datetime = match unwrap_non_empty_lookback(lookback) {
-        Some(lookback) => &lookback.items[lookback.read_index].datetime,
-        None => now,
-    };
-    let timestamp = crate::utc_string_path_safe(datetime);
+    let datetime = recording_datetime(lookback, now);
     let name = if name.is_empty() {
-        timestamp
+        format!("{timestamp}_{}", properties.serial)
     } else {
-        format!("{timestamp}_{name}")
+        format!("{timestamp}_{}_{name}", properties.serial)
     };
     let new_recording = match unwrap_non_empty_lookback(&lookback) {
         Some(lookback) => Recording::new(
@@ -1069,7 +1151,6 @@ fn create_new_recording(
                     }
                 }
             }
-            *autostop_reference_t = adapter.current_t();
             Some(new_recording)
         }
         Err(error) => {
@@ -1172,12 +1253,15 @@ pub fn create_device_and_proxies(
         neuromorphic_drivers::Error,
         neuromorphic_drivers::UsbOverflow,
     >,
+    camera: Option<&protocol::WorkspaceCamera>,
 ) -> (Device, DeviceSampler, DeviceProxy) {
     let record_configuration = std::sync::Arc::new(std::sync::Mutex::new(RecordConfiguration {
-        action: RecordAction::Continue,
-        lookback: protocol::Lookback::default(),
-        autostop: protocol::Autostop::default(),
-        autotrigger: protocol::Autotrigger::default(),
+        actions: Vec::new(),
+        lookback: camera.map_or_else(protocol::Lookback::default, |camera| camera.lookback),
+        autostop: camera.map_or_else(protocol::Autostop::default, |camera| camera.autostop),
+        autotrigger: camera
+            .map_or_else(protocol::Autotrigger::default, |camera| camera.autotrigger),
+        trigger_others: camera.is_none_or(|camera| camera.trigger_others),
     }));
     let event_thread_state = std::sync::Arc::new(std::sync::Mutex::new(EventThreadState {
         on_event_rate: 0.0,
@@ -1196,9 +1280,8 @@ pub fn create_device_and_proxies(
         serial: listed_device
             .serial
             .expect("Device::new is given a valid listed_device"),
-        speed: listed_device.speed.to_string(),
-        bus_number: listed_device.bus_number,
-        address: listed_device.address,
+        connection: listed_device.connection.to_string(),
+        location: listed_device.location.to_string(),
     };
     (
         Device {
@@ -1255,7 +1338,7 @@ impl Device {
         let mut off_event_rate = 0.0;
 
         let mut lookback: Option<Lookback> = None;
-        let mut autostop_reference_t: u64 = 0;
+        let mut trigger_windows = TriggerWindows::default();
         let mut autotrigger_moving_window = AutotriggerMovingWindow::new();
 
         loop {
@@ -1265,6 +1348,11 @@ impl Device {
                     .store(false, std::sync::atomic::Ordering::Relaxed);
                 let mut context_guard = context.blocking_lock();
                 let _ = context_guard.id_to_device.remove(&self.id);
+                send_record_actions(
+                    &context_guard.id_to_device,
+                    self.id,
+                    &[RecordAction::Released(self.id)],
+                );
                 context_guard.update_shared_client_state_devices();
                 context_guard
                     .shared_client_state
@@ -1280,20 +1368,20 @@ impl Device {
 
             // read the record configuration
             let now = chrono::Local::now();
-            let (record_action, new_lookback, autostop, autotrigger) = {
+            let (record_actions, new_lookback, autostop, autotrigger, trigger_others) = {
                 let mut record_configuration_guard = self
                     .record_configuration
                     .lock()
                     .expect("record configuration mutex is poisoned");
-                let record_action = record_configuration_guard.action.clone();
-                record_configuration_guard.action = RecordAction::Continue;
                 (
-                    record_action,
+                    std::mem::take(&mut record_configuration_guard.actions),
                     record_configuration_guard.lookback,
                     record_configuration_guard.autostop,
                     record_configuration_guard.autotrigger,
+                    record_configuration_guard.trigger_others,
                 )
             };
+            let mut outgoing_actions: Vec<RecordAction> = Vec::new();
 
             // read the camera configuration if it changed
             let new_configuration = if self
@@ -1350,54 +1438,121 @@ impl Device {
                     }
                     None => {
                         let _ = lookback.replace(Lookback::new(
-                                new_lookback.maximum_duration_us,
-                                new_lookback.maximum_size_bytes,
-                                match self.inner.as_ref() {
-                                    neuromorphic_drivers::Device::InivationDavis346(_) => {
-                                        neuromorphic_drivers::inivation_davis346::DEFAULT_USB_CONFIGURATION.buffer_length
-                                    },
-                                    neuromorphic_drivers::Device::InivationDvxplorer(_) => {
-                                        neuromorphic_drivers::inivation_davis346::DEFAULT_USB_CONFIGURATION.buffer_length
-                                    },
-                                    neuromorphic_drivers::Device::PropheseeEvk3Hd(_) => {
-                                        neuromorphic_drivers::prophesee_evk3_hd::DEFAULT_USB_CONFIGURATION.buffer_length
-                                    },
-                                    neuromorphic_drivers::Device::PropheseeEvk4(_) => {
-                                        neuromorphic_drivers::prophesee_evk4::DEFAULT_USB_CONFIGURATION.buffer_length
-                                    },
-                                },
-                                adapter.state(),
-                                self.inner.current_configuration(),
-                            ));
+                            new_lookback.maximum_duration_us,
+                            new_lookback.maximum_size_bytes,
+                            match self.inner.as_ref() {
+                                neuromorphic_drivers::Device::InivationDavis346(_) => {
+                                    neuromorphic_drivers::inivation_davis346::RING_CONFIGURATION
+                                        .buffer_length
+                                }
+                                neuromorphic_drivers::Device::InivationDvxplorer(_) => {
+                                    neuromorphic_drivers::inivation_dvxplorer::RING_CONFIGURATION
+                                        .buffer_length
+                                }
+                                neuromorphic_drivers::Device::PropheseeEvk1Gen4(_) => {
+                                    neuromorphic_drivers::prophesee_evk1_gen4::RING_CONFIGURATION
+                                        .buffer_length
+                                }
+                                neuromorphic_drivers::Device::PropheseeEvk3Hd(_) => {
+                                    neuromorphic_drivers::prophesee_evk3_hd::RING_CONFIGURATION
+                                        .buffer_length
+                                }
+                                neuromorphic_drivers::Device::PropheseeEvk4(_) => {
+                                    neuromorphic_drivers::prophesee_evk4::RING_CONFIGURATION
+                                        .buffer_length
+                                }
+                                neuromorphic_drivers::Device::CenturyarksVga(_) => {
+                                    neuromorphic_drivers::centuryarks_vga::RING_CONFIGURATION
+                                        .buffer_length
+                                }
+                                neuromorphic_drivers::Device::LucidTriton(_) => {
+                                    neuromorphic_drivers::lucid_triton::RING_CONFIGURATION
+                                        .buffer_length
+                                }
+                            },
+                            adapter.state(),
+                            self.inner.current_configuration(),
+                        ));
                     }
                 }
             } else {
                 let _ = lookback.take();
             }
 
-            // start a new recording (manual trigger)
-            match record_action {
-                RecordAction::Continue => {}
-                RecordAction::Start(name) => {
-                    let _ = recording.take();
-                    if let Some(new_recording) = create_new_recording(
-                        &lookback,
-                        &now,
-                        &name,
-                        &adapter,
-                        &self.properties,
-                        &new_configuration,
-                        &self.inner,
-                        &self.event_thread_state,
-                        &context,
-                        &mut autostop_reference_t,
-                        Trigger::Manual(crate::utc_string(&now)),
-                    ) {
-                        let _ = recording.replace(new_recording);
+            // start or stop recordings (manual or from other cameras)
+            for record_action in record_actions {
+                match record_action {
+                    RecordAction::Start(name) => {
+                        let _ = recording.take();
+                        let window_was_open = trigger_windows.close_all();
+                        let timestamp =
+                            crate::utc_string_path_safe(recording_datetime(&lookback, &now));
+                        if let Some(new_recording) = create_new_recording(
+                            &lookback,
+                            &now,
+                            &timestamp,
+                            &name,
+                            &adapter,
+                            &self.properties,
+                            &new_configuration,
+                            &self.inner,
+                            &self.event_thread_state,
+                            &context,
+                            Trigger::Manual(crate::utc_string(&now)),
+                        ) {
+                            let _ = recording.replace(new_recording);
+                            trigger_windows.open_own(adapter.current_t());
+                            if trigger_others {
+                                outgoing_actions.push(RecordAction::Triggered {
+                                    source: self.id,
+                                    serial: self.properties.serial.clone(),
+                                    timestamp,
+                                    name,
+                                });
+                            }
+                        } else if window_was_open {
+                            outgoing_actions.push(RecordAction::Released(self.id));
+                        }
                     }
-                }
-                RecordAction::Stop => {
-                    let _ = recording.take();
+                    RecordAction::Stop => {
+                        let _ = recording.take();
+                        if trigger_windows.close_all() {
+                            outgoing_actions.push(RecordAction::Released(self.id));
+                        }
+                    }
+                    RecordAction::Triggered {
+                        source,
+                        serial,
+                        timestamp,
+                        name,
+                    } => {
+                        if recording.is_none() {
+                            if let Some(new_recording) = create_new_recording(
+                                &lookback,
+                                &now,
+                                &timestamp,
+                                &name,
+                                &adapter,
+                                &self.properties,
+                                &new_configuration,
+                                &self.inner,
+                                &self.event_thread_state,
+                                &context,
+                                Trigger::Camera(CameraTrigger {
+                                    timestamp: crate::utc_string(&now),
+                                    serial,
+                                }),
+                            ) {
+                                let _ = recording.replace(new_recording);
+                                trigger_windows.open_external(source);
+                            }
+                        } else {
+                            trigger_windows.open_external(source);
+                        }
+                    }
+                    RecordAction::Released(source) => {
+                        trigger_windows.close_external(source);
+                    }
                 }
             }
 
@@ -1516,7 +1671,12 @@ impl Device {
                                             buffer.extend(&system_timestamp.to_le_bytes()); // 8
                                             buffer.extend(&state.t.to_le_bytes()); // 8
                                             buffer.extend(&state.overflows.to_le_bytes()); // 4
-                                            buffer.extend(&state.previous_msb_t.to_le_bytes()); // 2
+                                            buffer.extend(
+                                                &state
+                                                    .previous_msb_t
+                                                    .unwrap_or(u16::MAX)
+                                                    .to_le_bytes(),
+                                            ); // 2
                                             buffer.extend(&state.previous_lsb_t.to_le_bytes()); // 2
                                             buffer.extend(&state.x.to_le_bytes()); // 2
                                             buffer.extend(&state.y.to_le_bytes()); // 2
@@ -1550,9 +1710,12 @@ impl Device {
                     if autotrigger.enabled && autotrigger_state.ratio >= autotrigger_state.threshold
                     {
                         if recording.is_none() {
+                            let timestamp =
+                                crate::utc_string_path_safe(recording_datetime(&lookback, &now));
                             if let Some(new_recording) = create_new_recording(
                                 &lookback,
                                 &now,
+                                &timestamp,
                                 "",
                                 &adapter,
                                 &self.properties,
@@ -1560,7 +1723,6 @@ impl Device {
                                 &self.inner,
                                 &self.event_thread_state,
                                 &context,
-                                &mut autostop_reference_t,
                                 Trigger::Auto(Autotrigger {
                                     timestamp: crate::utc_string(&now),
                                     short_sliding_window: autotrigger.short_sliding_window,
@@ -1569,9 +1731,25 @@ impl Device {
                                 }),
                             ) {
                                 let _ = recording.replace(new_recording);
+                                trigger_windows.open_own(adapter.current_t());
+                                if trigger_others {
+                                    outgoing_actions.push(RecordAction::Triggered {
+                                        source: self.id,
+                                        serial: self.properties.serial.clone(),
+                                        timestamp,
+                                        name: String::new(),
+                                    });
+                                }
                             }
-                        } else {
-                            autostop_reference_t = previous_state.current_t();
+                        } else if trigger_windows.open_own(previous_state.current_t())
+                            && trigger_others
+                        {
+                            outgoing_actions.push(RecordAction::Triggered {
+                                source: self.id,
+                                serial: self.properties.serial.clone(),
+                                timestamp: crate::utc_string_path_safe(&now),
+                                name: String::new(),
+                            });
                         }
                     }
                 }
@@ -1647,9 +1825,10 @@ impl Device {
                 }
 
                 // stop recording if auto-stop is enabled
-                if autostop.enabled
-                    && adapter.current_t() >= autostop_reference_t + autostop.duration_us
-                {
+                if trigger_windows.autostop(adapter.current_t(), &autostop) {
+                    outgoing_actions.push(RecordAction::Released(self.id));
+                }
+                if !trigger_windows.is_open() {
                     let _ = recording.take();
                 }
 
@@ -1683,6 +1862,14 @@ impl Device {
                         }
                     }
                 }
+            }
+
+            if !outgoing_actions.is_empty() {
+                send_record_actions(
+                    &context.blocking_lock().id_to_device,
+                    self.id,
+                    &outgoing_actions,
+                );
             }
         }
         let _ = router
@@ -1739,36 +1926,41 @@ impl DeviceSampler {
             }
 
             // sample camera data
-            let mut ui_sample = match self.inner.as_ref() {
+            let (illuminance, temperature) = match self.inner.as_ref() {
                 neuromorphic_drivers::Device::InivationDavis346(_) => {
                     todo!()
                 }
                 neuromorphic_drivers::Device::InivationDvxplorer(_) => {
                     todo!()
                 }
-                neuromorphic_drivers::Device::PropheseeEvk3Hd(_) => {
-                    todo!()
-                }
-                neuromorphic_drivers::Device::PropheseeEvk4(device) => {
-                    let illuminance = device.illuminance().unwrap_or(u32::MAX);
-                    let temperature = device
+                neuromorphic_drivers::Device::PropheseeEvk1Gen4(_)
+                | neuromorphic_drivers::Device::PropheseeEvk3Hd(_)
+                | neuromorphic_drivers::Device::CenturyarksVga(_) => (f32::NAN, f32::NAN),
+                neuromorphic_drivers::Device::LucidTriton(device) => (
+                    f32::NAN,
+                    device
                         .temperature_celsius()
-                        .map_or(f32::NAN, |temperature_celsius| temperature_celsius.0);
-                    UiSample::Evk4(Evk4UiSample {
-                        system_time: 0,
-                        system_timestamp: 0,
-                        on_event_rate: 0.0,
-                        off_event_rate: 0.0,
-                        rising_trigger_count: 0,
-                        falling_trigger_count: 0,
-                        illuminance: (EVK4_ILLUMINANCE_ALPHA * illuminance as f64)
-                            .powf(EVK4_ILLUMINANCE_BETA)
-                            as f32,
-                        temperature,
-                        autotrigger_state: previous_autotrigger_state,
-                    })
-                }
+                        .map_or(f32::NAN, |temperature_celsius| temperature_celsius.0),
+                ),
+                neuromorphic_drivers::Device::PropheseeEvk4(device) => (
+                    (EVK4_ILLUMINANCE_ALPHA * device.illuminance().unwrap_or(u32::MAX) as f64)
+                        .powf(EVK4_ILLUMINANCE_BETA) as f32,
+                    device
+                        .temperature_celsius()
+                        .map_or(f32::NAN, |temperature_celsius| temperature_celsius.0),
+                ),
             };
+            let mut ui_sample = UiSample::Evk4(Evk4UiSample {
+                system_time: 0,
+                system_timestamp: 0,
+                on_event_rate: 0.0,
+                off_event_rate: 0.0,
+                rising_trigger_count: 0,
+                falling_trigger_count: 0,
+                illuminance,
+                temperature,
+                autotrigger_state: previous_autotrigger_state,
+            });
 
             // receive data from the event thread
             let (sampler_recording_action, lookback_state) = {
@@ -1885,7 +2077,8 @@ impl DeviceSampler {
                         size_bytes,
                     } => {
                         let _ = sampler_recording.take();
-                        // 0 is Prophesee EVK4
+                        // 0 is the event camera samples format (illuminance and temperature
+                        // are NaN on cameras without those sensors)
                         match SamplerRecording::new(directory.clone(), name.clone(), 0) {
                             Ok(mut new_sampler_recording) => {
                                 if let Some(samples_file) =
@@ -2057,5 +2250,86 @@ impl DeviceSampler {
             .write()
             .expect("router mutex is poisoned")
             .remove(&stream_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Camera {
+        id: DeviceId,
+        trigger_windows: TriggerWindows,
+        recording: bool,
+        autostop: protocol::Autostop,
+    }
+
+    fn trigger(cameras: &mut [Camera], index: usize, t: u64) {
+        cameras[index].recording = true;
+        if cameras[index].trigger_windows.open_own(t) {
+            let source = cameras[index].id;
+            for camera in cameras.iter_mut().filter(|camera| camera.id != source) {
+                camera.recording = true;
+                camera.trigger_windows.open_external(source);
+            }
+        }
+    }
+
+    fn update(cameras: &mut [Camera], t: u64) {
+        for index in 0..cameras.len() {
+            let autostop = cameras[index].autostop;
+            if cameras[index].trigger_windows.autostop(t, &autostop) {
+                let source = cameras[index].id;
+                for camera in cameras.iter_mut().filter(|camera| camera.id != source) {
+                    camera.trigger_windows.close_external(source);
+                }
+            }
+        }
+        for camera in cameras.iter_mut() {
+            camera.recording &= camera.trigger_windows.is_open();
+        }
+    }
+
+    fn recording(cameras: &[Camera]) -> [bool; 2] {
+        [cameras[0].recording, cameras[1].recording]
+    }
+
+    #[test]
+    fn trigger_others() {
+        let camera = |id, duration_us| Camera {
+            id: DeviceId(id),
+            trigger_windows: TriggerWindows::default(),
+            recording: false,
+            autostop: protocol::Autostop {
+                enabled: true,
+                duration_us,
+            },
+        };
+        let mut cameras = [camera(0, 5_000_000), camera(1, 10_000_000)];
+
+        trigger(&mut cameras, 0, 0);
+        update(&mut cameras, 4_999_999);
+        assert_eq!(recording(&cameras), [true, true]);
+        update(&mut cameras, 5_000_000);
+        assert_eq!(recording(&cameras), [false, false]);
+
+        trigger(&mut cameras, 0, 10_000_000);
+        trigger(&mut cameras, 1, 13_000_000);
+        update(&mut cameras, 15_000_000);
+        assert_eq!(recording(&cameras), [true, true]);
+        update(&mut cameras, 22_999_999);
+        assert_eq!(recording(&cameras), [true, true]);
+        update(&mut cameras, 23_000_000);
+        assert_eq!(recording(&cameras), [false, false]);
+
+        cameras[0].autostop.enabled = false;
+        trigger(&mut cameras, 0, 30_000_000);
+        update(&mut cameras, 100_000_000);
+        assert_eq!(recording(&cameras), [true, true]);
+        cameras[0].recording = false;
+        assert!(cameras[0].trigger_windows.close_all());
+        cameras[1].trigger_windows.close_external(DeviceId(0));
+        update(&mut cameras, 100_000_001);
+        assert_eq!(recording(&cameras), [false, false]);
     }
 }

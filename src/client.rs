@@ -5,8 +5,6 @@ use crate::protocol;
 use crate::stack;
 use anyhow::anyhow;
 
-use neuromorphic_drivers::UsbDevice;
-
 pub struct ClientProxy {
     pub shared_client_state_sender: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
 }
@@ -117,6 +115,43 @@ fn spawn_stream(
     })
 }
 
+fn workspace_message(context: &mut crate::Context) -> Result<Vec<u8>, anyhow::Error> {
+    let Some(workspace_path) = context.workspace_path.clone() else {
+        return protocol::ServerMessage::Workspace(None).to_bytes();
+    };
+    let workspace = match std::fs::read_to_string(&workspace_path) {
+        Ok(workspace) => Some(workspace),
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                context.shared_client_state.errors.push(format!(
+                    "Reading the workspace from \"{}\" failed ({})",
+                    workspace_path.to_string_lossy(),
+                    error
+                ));
+            }
+            None
+        }
+    };
+    protocol::ServerMessage::Workspace(workspace.as_deref())
+        .to_bytes()
+        .or_else(|_| {
+            context.shared_client_state.errors.push(format!(
+                "The workspace \"{}\" is too large",
+                workspace_path.to_string_lossy()
+            ));
+            protocol::ServerMessage::Workspace(None).to_bytes()
+        })
+}
+
+fn write_workspace(path: &std::path::Path, workspace: &str) -> std::io::Result<()> {
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)?;
+    }
+    let write_path = path.with_extension("json.write");
+    std::fs::write(&write_path, workspace)?;
+    std::fs::rename(write_path, path)
+}
+
 async fn handle_client_message(
     client_id: ClientId,
     incoming_session_id: usize,
@@ -206,56 +241,11 @@ async fn handle_client_message(
                 }
             }
             if let Some(device_proxy) = context_guard.id_to_device.get_mut(&device_id) {
-                match device_proxy.inner.as_ref() {
-                    neuromorphic_drivers::Device::InivationDavis346(device) => {
-                        match configuration {
-                            neuromorphic_drivers::Configuration::InivationDavis346(
-                                configuration,
-                            ) => {
-                                device.update_configuration(configuration);
-                                device_proxy
-                                    .configuration_changed
-                                    .store(true, std::sync::atomic::Ordering::Release);
-                            }
-                            _ => println!(
-                                "mismatch between the configuration type and the device type"
-                            ),
-                        }
-                    }
-                    neuromorphic_drivers::Device::InivationDvxplorer(device) => match configuration
-                    {
-                        neuromorphic_drivers::Configuration::InivationDvxplorer(configuration) => {
-                            device.update_configuration(configuration);
-                            device_proxy
-                                .configuration_changed
-                                .store(true, std::sync::atomic::Ordering::Release);
-                        }
-                        _ => {
-                            println!("mismatch between the configuration type and the device type")
-                        }
-                    },
-                    neuromorphic_drivers::Device::PropheseeEvk3Hd(device) => match configuration {
-                        neuromorphic_drivers::Configuration::PropheseeEvk3Hd(configuration) => {
-                            device.update_configuration(configuration);
-                            device_proxy
-                                .configuration_changed
-                                .store(true, std::sync::atomic::Ordering::Release);
-                        }
-                        _ => {
-                            println!("mismatch between the configuration type and the device type")
-                        }
-                    },
-                    neuromorphic_drivers::Device::PropheseeEvk4(device) => match configuration {
-                        neuromorphic_drivers::Configuration::PropheseeEvk4(configuration) => {
-                            device.update_configuration(configuration);
-                            device_proxy
-                                .configuration_changed
-                                .store(true, std::sync::atomic::Ordering::Release);
-                        }
-                        _ => {
-                            println!("mismatch between the configuration type and the device type")
-                        }
-                    },
+                match device_proxy.inner.update_configuration(configuration) {
+                    Ok(()) => device_proxy
+                        .configuration_changed
+                        .store(true, std::sync::atomic::Ordering::Release),
+                    Err(error) => println!("{error}"),
                 }
             } else {
                 println!("unknown device id {} in SetParameter message", device_id.0);
@@ -352,6 +342,72 @@ async fn handle_client_message(
             }
             Ok(())
         }
+        protocol::ClientMessage::ResetCameras => {
+            let mut context_guard = context.lock().await;
+            let context_guard = &mut *context_guard;
+            for device in context_guard.shared_client_state.devices.iter_mut() {
+                device.configuration = device.default_configuration.clone();
+                device.lookback = protocol::Lookback::default();
+                device.autostop = protocol::Autostop::default();
+                device.autotrigger = protocol::Autotrigger::default();
+                device.trigger_others = true;
+                if let Some(device_proxy) = context_guard
+                    .id_to_device
+                    .get_mut(&device::DeviceId(device.id))
+                {
+                    match device_proxy
+                        .inner
+                        .update_configuration(device.configuration.clone())
+                    {
+                        Ok(()) => device_proxy
+                            .configuration_changed
+                            .store(true, std::sync::atomic::Ordering::Release),
+                        Err(error) => println!("{error}"),
+                    }
+                    let mut record_configuration_guard = device_proxy
+                        .record_configuration
+                        .lock()
+                        .expect("record configuration mutex is poisoned");
+                    record_configuration_guard.lookback = device.lookback;
+                    record_configuration_guard.autostop = device.autostop;
+                    record_configuration_guard.autotrigger = device.autotrigger;
+                    record_configuration_guard.trigger_others = device.trigger_others;
+                }
+            }
+            if let Err(error) = context_guard.broadcast_shared_client_state() {
+                println!("broadcast_shared_client_state error: {error:?}");
+            }
+            Ok(())
+        }
+        protocol::ClientMessage::UpdateTriggerOthers {
+            device_id,
+            trigger_others,
+        } => {
+            let device_id = device::DeviceId(device_id);
+            let mut context_guard = context.lock().await;
+            if let Some(device) = context_guard.id_to_device.get_mut(&device_id) {
+                let mut record_configuration_guard = device
+                    .record_configuration
+                    .lock()
+                    .expect("record configuration mutex is poisoned");
+                record_configuration_guard.trigger_others = trigger_others;
+            } else {
+                println!(
+                    "unknown device id {} in UpdateTriggerOthers message",
+                    device_id.0
+                );
+            }
+            for context_device in context_guard.shared_client_state.devices.iter_mut() {
+                if context_device.id == device_id.0 {
+                    context_device.trigger_others = trigger_others;
+                    if let Err(error) = context_guard.broadcast_shared_client_state() {
+                        println!("broadcast_shared_client_state error: {error:?}");
+                    }
+                    break;
+                }
+            }
+            Ok(())
+        }
         protocol::ClientMessage::StartRecording { device_id, name } => {
             let device_id = device::DeviceId(device_id);
             let mut context_guard = context.lock().await;
@@ -360,7 +416,9 @@ async fn handle_client_message(
                     .record_configuration
                     .lock()
                     .expect("record configuration mutex is poisoned");
-                record_configuration.action = device::RecordAction::Start(name);
+                record_configuration
+                    .actions
+                    .push(device::RecordAction::Start(name));
             } else {
                 println!(
                     "unknown device id {} in StartRecording message",
@@ -377,7 +435,9 @@ async fn handle_client_message(
                     .record_configuration
                     .lock()
                     .expect("record configuration mutex is poisoned");
-                record_configuration.action = device::RecordAction::Stop;
+                record_configuration
+                    .actions
+                    .push(device::RecordAction::Stop);
             } else {
                 println!(
                     "unknown device id {} in StartRecording message",
@@ -418,6 +478,48 @@ async fn handle_client_message(
                 }
             }
             context_guard.notify_convert.notify_one();
+            Ok(())
+        }
+        protocol::ClientMessage::SaveWorkspace { workspace } => {
+            let workspace_path = context.lock().await.workspace_path.clone();
+            if let Some(workspace_path) = workspace_path {
+                let result = write_workspace(&workspace_path, &workspace);
+                let mut context_guard = context.lock().await;
+                match result {
+                    Ok(()) => {
+                        context_guard.workspace_error_reported = false;
+                        context_guard.workspace_cameras = protocol::workspace_cameras(&workspace);
+                    }
+                    Err(error) => {
+                        println!("{} | write_workspace error: {:?}", now_utc_string(), error);
+                        if !context_guard.workspace_error_reported {
+                            context_guard.workspace_error_reported = true;
+                            context_guard.shared_client_state.errors.push(format!(
+                                "Saving the workspace to \"{}\" failed ({})",
+                                workspace_path.to_string_lossy(),
+                                error
+                            ));
+                            if let Err(error) = context_guard.broadcast_shared_client_state() {
+                                println!("broadcast_shared_client_state error: {error:?}");
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        protocol::ClientMessage::SetDataDirectory { data_directory } => {
+            let mut context_guard = context.lock().await;
+            match std::fs::create_dir_all(&data_directory) {
+                Ok(()) => context_guard.shared_client_state.data_directory = data_directory,
+                Err(error) => context_guard
+                    .shared_client_state
+                    .errors
+                    .push(format!("Creating \"{data_directory}\" failed ({error})")),
+            }
+            if let Err(error) = context_guard.broadcast_shared_client_state() {
+                println!("broadcast_shared_client_state error: {error:?}");
+            }
             Ok(())
         }
         protocol::ClientMessage::CancelConvert => {
@@ -469,13 +571,15 @@ pub async fn manage_connection(
         let (
             shared_client_state_bytes,
             recordings_bytes,
+            workspace_bytes,
             router,
             packet_stack,
             sample_stack,
             record_state_stack,
             maximum_client_buffer_count,
         ) = {
-            let context_guard = context.lock().await;
+            let mut context_guard = context.lock().await;
+            let workspace_bytes = workspace_message(&mut context_guard)?;
             (
                 protocol::ServerMessage::SharedClientState(&context_guard.shared_client_state)
                     .to_bytes()?,
@@ -483,6 +587,7 @@ pub async fn manage_connection(
                     &context_guard.shared_recordings_state,
                 )
                 .to_bytes()?,
+                workspace_bytes,
                 context_guard.router.clone(),
                 context_guard.packet_stack.clone(),
                 context_guard.sample_stack.clone(),
@@ -497,6 +602,10 @@ pub async fn manage_connection(
         message_bidirectional_stream
             .0
             .write_all(&recordings_bytes)
+            .await?;
+        message_bidirectional_stream
+            .0
+            .write_all(&workspace_bytes)
             .await?;
         (
             router,

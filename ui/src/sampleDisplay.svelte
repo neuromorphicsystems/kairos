@@ -3,7 +3,7 @@
 
     import * as constants from "./constants";
     import { onMount } from "svelte";
-    import { attach, detach } from "./protocol.svelte";
+    import { attach } from "./protocol.svelte";
 
     let {
         deviceId,
@@ -53,18 +53,7 @@
     });
 
     let element: HTMLElement;
-    onMount(() => {
-        const elementId = attach(
-            deviceId,
-            streamIndex,
-            element,
-            null,
-            properties,
-        );
-        return () => {
-            detach(deviceId, streamIndex, elementId);
-        };
-    });
+    onMount(() => attach(deviceId, streamIndex, element, null, properties));
 </script>
 
 <div

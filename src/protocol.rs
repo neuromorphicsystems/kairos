@@ -4,8 +4,14 @@ use anyhow::anyhow;
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "type")]
 pub enum Stream {
-    Evt3 { width: u16, height: u16 },
-    Evk4Samples,
+    Evt3 {
+        width: u16,
+        height: u16,
+    },
+    Samples {
+        illuminance: bool,
+        temperature: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -64,14 +70,38 @@ pub struct Device {
     pub id: u32,
     pub name: String,
     pub serial: String,
-    pub speed: String,
-    pub bus_number: u8,
-    pub address: u8,
+    pub connection: String,
+    pub location: String,
     pub streams: Vec<Stream>,
+    pub configuration: neuromorphic_drivers::Configuration,
+    pub default_configuration: neuromorphic_drivers::Configuration,
+    pub biases_bounds: neuromorphic_drivers::devices::BiasesBounds,
+    pub lookback: Lookback,
+    pub autostop: Autostop,
+    pub autotrigger: Autotrigger,
+    pub trigger_others: bool,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct WorkspaceCamera {
     pub configuration: neuromorphic_drivers::Configuration,
     pub lookback: Lookback,
     pub autostop: Autostop,
     pub autotrigger: Autotrigger,
+    pub trigger_others: bool,
+}
+
+pub fn workspace_cameras(workspace: &str) -> std::collections::HashMap<String, WorkspaceCamera> {
+    serde_json::from_str::<serde_json::Value>(workspace)
+        .ok()
+        .and_then(|workspace| workspace.get("cameras")?.as_object().cloned())
+        .map(|cameras| {
+            cameras
+                .into_iter()
+                .filter_map(|(serial, camera)| Some((serial, serde_json::from_value(camera).ok()?)))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -109,6 +139,7 @@ pub struct SharedRecordingsState {
 pub enum ServerMessage<'a> {
     SharedClientState(&'a SharedClientState),
     SharedRecordingsState(&'a SharedRecordingsState),
+    Workspace(Option<&'a str>),
 }
 
 impl<'a> ServerMessage<'a> {
@@ -165,6 +196,11 @@ pub enum ClientMessage {
         device_id: u32,
         autotrigger: Autotrigger,
     },
+    UpdateTriggerOthers {
+        device_id: u32,
+        trigger_others: bool,
+    },
+    ResetCameras,
     StartRecording {
         device_id: u32,
         name: String,
@@ -174,6 +210,12 @@ pub enum ClientMessage {
     },
     Convert {
         names: Vec<String>,
+    },
+    SaveWorkspace {
+        workspace: String,
+    },
+    SetDataDirectory {
+        data_directory: String,
     },
     CancelConvert,
 }

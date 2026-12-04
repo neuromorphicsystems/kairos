@@ -1,10 +1,22 @@
 <script lang="ts">
     import type { ContainerId } from "./constants";
 
+    import { toast } from "svelte-sonner";
+
     import appState from "./appState.svelte";
+    import {
+        applyWorkspaceCameras,
+        resetCameras,
+        setDataDirectory,
+    } from "./protocol.svelte";
     import LayoutPopover from "./layoutPopover.svelte";
     import PopoverMask from "./popoverMask.svelte";
     import RecordingsPopover from "./recordingsPopover.svelte";
+    import {
+        loadWorkspace,
+        resetWorkspace,
+        saveWorkspace,
+    } from "./workspaceFile";
 
     let {
         devicePaneOpen = $bindable(),
@@ -20,6 +32,7 @@
     let recordingsLeft: number = $state(0);
     let workspaceLeft: number = $state(0);
     let layoutLeft: number = $state(0);
+    let workspaceInput: HTMLInputElement;
     let recording = $derived(
         Object.values(appState.deviceIdToRecordState).some(
             recordState => recordState.recording != null,
@@ -42,7 +55,7 @@
     <div class="left">
         <button
             class={devicePaneOpen ? "active" : ""}
-            aria-label="Record"
+            aria-label="Camera"
             onclick={() => {
                 devicePaneOpen = !devicePaneOpen;
             }}
@@ -54,7 +67,7 @@
                     /></svg
                 >
             </div>
-            <div class="label">Record</div>
+            <div class="label">Camera</div>
         </button>
 
         <div class="menu">
@@ -135,13 +148,66 @@
     class="popover {activeMenu === 2 ? '' : 'hidden'}"
     style="left: {workspaceLeft}px"
 >
-    <div class="choice" onclick={() => {}} role="none">
+    <div
+        class="choice"
+        onclick={() => {
+            activeMenu = 0;
+            workspaceInput.click();
+        }}
+        role="none"
+    >
         <div class="label">Load workspace...</div>
     </div>
-    <div class="choice" onclick={() => {}} role="none">
+    <div
+        class="choice"
+        onclick={() => {
+            activeMenu = 0;
+            saveWorkspace();
+        }}
+        role="none"
+    >
         <div class="label">Save workspace...</div>
     </div>
+    <div
+        class="choice"
+        onclick={() => {
+            activeMenu = 0;
+            resetWorkspace();
+            resetCameras();
+            activeDisplayId = 0;
+        }}
+        role="none"
+    >
+        <div class="label">Reset workspace</div>
+    </div>
 </div>
+
+<input
+    type="file"
+    accept=".json,application/json"
+    style="display: none"
+    bind:this={workspaceInput}
+    onchange={async event => {
+        const input = event.currentTarget;
+        const file = input.files[0];
+        input.value = "";
+        if (file == null) {
+            return;
+        }
+        try {
+            const dataDirectory = loadWorkspace(await file.text());
+            applyWorkspaceCameras();
+            if (dataDirectory != null) {
+                setDataDirectory(dataDirectory);
+            }
+            activeDisplayId = 0;
+        } catch (error) {
+            toast.error(`Loading "${file.name}" failed: ${error.message}`, {
+                duration: Number.POSITIVE_INFINITY,
+            });
+        }
+    }}
+/>
 
 <LayoutPopover
     open={activeMenu === 3}

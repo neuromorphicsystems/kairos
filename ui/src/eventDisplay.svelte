@@ -4,7 +4,7 @@
     import * as constants from "./constants";
     import * as colormaps from "./colormaps";
     import { onMount } from "svelte";
-    import { attach, detach } from "./protocol.svelte";
+    import { attach } from "./protocol.svelte";
 
     let {
         deviceId,
@@ -48,7 +48,7 @@
     let canvas: HTMLCanvasElement;
     let timestampOverlay: HTMLElement;
     onMount(() => {
-        const elementId = attach(
+        const detachCanvas = attach(
             deviceId,
             streamIndex,
             canvas,
@@ -59,9 +59,7 @@
         properties.height = canvas.height;
         wrapperWidth = canvas.width;
         wrapperHeight = canvas.height;
-        return () => {
-            detach(deviceId, streamIndex, elementId);
-        };
+        return detachCanvas;
     });
 
     const offsetX = $derived(

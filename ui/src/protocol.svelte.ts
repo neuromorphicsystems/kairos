@@ -11,18 +11,24 @@ import type { Configuration } from "./deviceConfiguration";
 import { toast } from "svelte-sonner";
 
 import * as constants from "./constants";
-import * as utilities from "./utilities";
-import appState, { defaultNamesAndRanges } from "./appState.svelte";
+import appState, { attachDisplays } from "./appState.svelte";
 import EventPainter from "./eventPainter";
-import Evk4SamplesDecoder from "./evk4SamplesDecoder";
+import SamplesDecoder from "./samplesDecoder";
 import SamplePainter from "./samplePainter";
+import type { ChartProperties } from "./samplePainter";
+import {
+    configurationError,
+    loadWorkspace,
+    rememberedCameras,
+    serializeWorkspace,
+} from "./workspaceFile";
 
 // @ts-ignore
 import transportWorkerUrl from "./transportWorker.wts";
 // @ts-ignore
 import evt3DecoderWorkerUrl from "./evt3DecoderWorker.wts";
 
-type Decoder = Worker | Evk4SamplesDecoder;
+type Decoder = Worker | SamplesDecoder;
 
 type Painter = EventPainter | SamplePainter;
 
@@ -32,13 +38,42 @@ const transportWorker = new Worker(transportWorkerUrl, {
 });
 
 const sourceIdToDecoderAndPainter: Map<number, [Decoder, Painter]> = new Map();
+const subscribedSourceIds: Set<number> = new Set();
 
 const decoder = new TextDecoder();
+let workspaceLoaded = false;
+let savedWorkspace = "";
+
+setInterval(() => {
+    if (workspaceLoaded && appState.local.connectionStatus === "connected") {
+        const workspace = serializeWorkspace();
+        if (workspace !== savedWorkspace) {
+            savedWorkspace = workspace;
+            sendMessageToServer({ type: "SaveWorkspace", workspace });
+        }
+    }
+}, 2000);
 
 transportWorker.addEventListener("message", ({ data }) => {
     switch (data.type) {
         case constants.TRANSPORT_TO_MAIN_CONNECTION_STATUS: {
             appState.local.connectionStatus = data.status;
+            if (data.status === "disconnected") {
+                subscribedSourceIds.clear();
+                for (const [
+                    decoder,
+                    painter,
+                ] of sourceIdToDecoderAndPainter.values()) {
+                    if (decoder instanceof Worker) {
+                        decoder.postMessage({
+                            type: constants.MAIN_TO_DECODE_RESET,
+                        });
+                    }
+                    if (painter.type === "SamplePainter") {
+                        painter.reset();
+                    }
+                }
+            }
             break;
         }
         case constants.TRANSPORT_TO_MAIN_MESSAGE_BUFFER: {
@@ -60,6 +95,21 @@ transportWorker.addEventListener("message", ({ data }) => {
             switch (message.type) {
                 case "SharedClientState": {
                     appState.shared = message.content;
+                    for (const device of appState.shared.devices) {
+                        for (
+                            let streamIndex = 0;
+                            streamIndex < device.streams.length;
+                            ++streamIndex
+                        ) {
+                            const sourceId = deviceIdAndStreamIndexToSourceId(
+                                device.id,
+                                streamIndex,
+                            );
+                            if (sourceIdToDecoderAndPainter.has(sourceId)) {
+                                subscribe(sourceId);
+                            }
+                        }
+                    }
                     for (
                         let index = appState.local.nextErrorIndex;
                         index < appState.shared.errors.length;
@@ -80,75 +130,28 @@ transportWorker.addEventListener("message", ({ data }) => {
                     ) {
                         appState.local.deviceIndex = 0;
                     }
-                    for (const display of appState.local.displays) {
-                        if (display != null) {
-                            if (display.target != null) {
-                                let found = false;
-                                for (const device of appState.shared.devices) {
-                                    if (
-                                        device.id === display.target.deviceId &&
-                                        device.streams.length >
-                                            display.target.streamIndex
-                                    ) {
-                                        found = true;
-                                        break;
-                                    }
-                                }
-                                if (!found) {
-                                    display.target = null;
-                                    if (
-                                        display.properties.type ===
-                                        "SampleDisplayProperties"
-                                    ) {
-                                        display.properties.namesAndRangesIndices =
-                                            [];
-                                        display.properties.hash =
-                                            utilities.nextUnique();
-                                    }
-                                }
-                            }
-                            if (display.target == null) {
-                                for (const device of appState.shared.devices) {
-                                    let streamIndex = 0;
-                                    for (const stream of device.streams) {
-                                        if (
-                                            (display.properties.type ===
-                                                "EventDisplayProperties" &&
-                                                stream.type === "Evt3") ||
-                                            (display.properties.type ===
-                                                "SampleDisplayProperties" &&
-                                                stream.type === "Evk4Samples")
-                                        ) {
-                                            display.target = {
-                                                deviceId: device.id,
-                                                streamIndex,
-                                            };
-                                            if (
-                                                display.properties.type ===
-                                                "SampleDisplayProperties"
-                                            ) {
-                                                display.properties.namesAndRangesIndices =
-                                                    defaultNamesAndRanges(
-                                                        stream,
-                                                    );
-                                                display.properties.hash =
-                                                    utilities.nextUnique();
-                                            }
-                                            break;
-                                        }
-                                        ++streamIndex;
-                                    }
-                                    if (display.target != null) {
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    attachDisplays();
                     break;
                 }
                 case "SharedRecordingsState": {
                     appState.sharedRecordings = message.content;
+                    break;
+                }
+                case "Workspace": {
+                    if (!workspaceLoaded) {
+                        workspaceLoaded = true;
+                        if (message.content != null) {
+                            savedWorkspace = message.content;
+                            try {
+                                loadWorkspace(message.content);
+                            } catch (error) {
+                                toast.error(
+                                    `The saved workspace could not be loaded, the default workspace is used instead (${error.message})`,
+                                    { duration: Number.POSITIVE_INFINITY },
+                                );
+                            }
+                        }
+                    }
                     break;
                 }
                 default: {
@@ -243,6 +246,17 @@ transportWorker.postMessage({
     path,
 });
 
+function subscribe(sourceId: number) {
+    if (subscribedSourceIds.has(sourceId)) {
+        return;
+    }
+    subscribedSourceIds.add(sourceId);
+    sendMessageToServer({
+        type: "StartStream",
+        stream_id: sourceId,
+    });
+}
+
 function sendMessageToServer(message: any) {
     const encoder = new TextEncoder();
     const buffer = encoder.encode(JSON.stringify(message));
@@ -303,10 +317,7 @@ function startStream(
                         type: constants.MAIN_TO_DECODE_SETUP,
                         stream,
                     });
-                    sendMessageToServer({
-                        type: "StartStream",
-                        stream_id: sourceId,
-                    });
+                    subscribe(sourceId);
                     break;
                 }
                 case constants.DECODE_TO_TRANSPORT_BUFFER: {
@@ -339,14 +350,14 @@ function startStream(
             }
         });
         return [decoder, painter];
-    } else if (stream.type === "Evk4Samples") {
-        const painter = new SamplePainter([
+    } else if (stream.type === "Samples") {
+        const charts: ChartProperties[] = [
             {
                 name: "Event rate",
                 yAxes: [
                     {
-                        label: "Event rate (Hz)",
-                        units: "Hz",
+                        label: "Event rate (e/s)",
+                        units: "e/s",
                         logarithmic: true,
                     },
                     null,
@@ -446,8 +457,8 @@ function startStream(
                 name: "Autotrigger",
                 yAxes: [
                     {
-                        label: "Event rate (Hz)",
-                        units: "Hz",
+                        label: "Event rate (e/s)",
+                        units: "e/s",
                         logarithmic: true,
                     },
                     {
@@ -487,9 +498,18 @@ function startStream(
                     },
                 ],
             },
-        ]);
-        const decoder = new Evk4SamplesDecoder(
+        ];
+        const painter = new SamplePainter(
+            charts.filter(
+                chart =>
+                    (stream.illuminance || chart.name !== "Illuminance") &&
+                    (stream.temperature || chart.name !== "Temperature"),
+            ),
+        );
+        const decoder = new SamplesDecoder(
             painter,
+            stream.illuminance,
+            stream.temperature,
             (streamId, sourceId, buffer) => {
                 transportWorker.postMessage(
                     {
@@ -505,10 +525,7 @@ function startStream(
             },
         );
         sourceIdToDecoderAndPainter.set(sourceId, [decoder, painter]);
-        sendMessageToServer({
-            type: "StartStream",
-            stream_id: sourceId,
-        });
+        subscribe(sourceId);
         return [decoder, painter];
     } else {
         throw new Error(`stream type ${stream.type} not implemented`);
@@ -524,6 +541,13 @@ export function startRecording(deviceId: number, name: string) {
         type: "StartRecording",
         device_id: deviceId,
         name,
+    });
+}
+
+export function setDataDirectory(dataDirectory: string) {
+    sendMessageToServer({
+        type: "SetDataDirectory",
+        data_directory: dataDirectory,
     });
 }
 
@@ -569,6 +593,52 @@ export function updateAutotrigger(deviceId: number, autotrigger: Autotrigger) {
     });
 }
 
+export function updateTriggerOthers(deviceId: number, triggerOthers: boolean) {
+    sendMessageToServer({
+        type: "UpdateTriggerOthers",
+        device_id: deviceId,
+        trigger_others: triggerOthers,
+    });
+}
+
+export function resetCameras() {
+    sendMessageToServer({ type: "ResetCameras" });
+}
+
+export function applyWorkspaceCameras() {
+    const differs = (first: any, second: any) =>
+        JSON.stringify(first) !== JSON.stringify(second);
+    for (const device of appState.shared.devices) {
+        const camera = rememberedCameras.get(device.serial);
+        if (camera == null) {
+            continue;
+        }
+        if (differs(camera.configuration, device.configuration)) {
+            const error = configurationError(camera.configuration, device);
+            if (error == null) {
+                updateConfiguration(device.id, camera.configuration);
+            } else {
+                toast.error(
+                    `The saved configuration of camera ${device.serial} was not applied (${error})`,
+                    { duration: Number.POSITIVE_INFINITY },
+                );
+            }
+        }
+        if (differs(camera.lookback, device.lookback)) {
+            updateLookback(device.id, camera.lookback);
+        }
+        if (differs(camera.autostop, device.autostop)) {
+            updateAutostop(device.id, camera.autostop);
+        }
+        if (differs(camera.autotrigger, device.autotrigger)) {
+            updateAutotrigger(device.id, camera.autotrigger);
+        }
+        if (camera.trigger_others !== device.trigger_others) {
+            updateTriggerOthers(device.id, camera.trigger_others);
+        }
+    }
+}
+
 export function convert(names: string[]) {
     sendMessageToServer({
         type: "Convert",
@@ -588,7 +658,7 @@ export function attach(
     element: HTMLElement,
     overlay: HTMLElement,
     properties: EventDisplayProperties | SampleDisplayProperties,
-): number {
+): () => void {
     const [_, painter] = startStream(deviceId, streamIndex);
     if (painter.type === "EventPainter") {
         if (properties.type !== "EventDisplayProperties") {
@@ -596,31 +666,20 @@ export function attach(
                 `${properties.type} used to attach a canvas to a painter with type ${painter.type}`,
             );
         }
-        return painter.attach(
+        const elementId = painter.attach(
             element as HTMLCanvasElement,
             overlay,
             properties,
         );
+        return () => painter.detach(elementId);
     } else if (painter.type === "SamplePainter") {
         if (properties.type !== "SampleDisplayProperties") {
             throw new Error(
                 `${properties.type} used to attach a canvas to a painter with type ${painter.type}`,
             );
         }
-        return painter.attach(element, properties);
+        const elementId = painter.attach(element, properties);
+        return () => painter.detach(elementId);
     }
     throw new Error(`unsupported painter type`);
-}
-
-export function detach(
-    deviceId: number,
-    streamIndex: number,
-    elementId: number,
-) {
-    const decoderAndPainter = sourceIdToDecoderAndPainter.get(
-        deviceIdAndStreamIndexToSourceId(deviceId, streamIndex),
-    );
-    if (decoderAndPainter != null) {
-        decoderAndPainter[1].detach(elementId);
-    }
 }

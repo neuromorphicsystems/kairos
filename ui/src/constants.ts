@@ -10,6 +10,7 @@ export const DECODE_TO_MAIN_READY = 9;
 export const DECODE_TO_PAINT_BUFFER = 10;
 export const DECODE_TO_TRANSPORT_BUFFER = 11;
 export const PAINT_TO_DECODE_BUFFER = 12;
+export const MAIN_TO_DECODE_RESET = 13;
 
 // export const RENDER_SETUP = 2;
 // export const RENDER_TO_TRANSPORT = 4;

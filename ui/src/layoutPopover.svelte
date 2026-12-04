@@ -31,7 +31,10 @@
                     activeDisplayId = 0;
                 }
                 if (appState.local.displays[1] == null) {
-                    appState.local.displays[1] = appState.local.displays[0];
+                    // @ts-ignore
+                    appState.local.displays[1] = $state.snapshot(
+                        appState.local.displays[0],
+                    );
                 }
                 break;
             }

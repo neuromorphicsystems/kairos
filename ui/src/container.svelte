@@ -21,6 +21,13 @@
     let holdingMouseButton: boolean = $state(false);
 
     const display = $derived(appState.local.displays[id - 1]);
+    const showsSelectedCamera = $derived(
+        appState.local.devicePaneOpen &&
+            appState.shared.devices.length > 1 &&
+            appState.local.deviceIndex != null &&
+            display?.target?.deviceId ===
+                appState.shared.devices[appState.local.deviceIndex]?.id,
+    );
 </script>
 
 <svelte:window
@@ -32,14 +39,16 @@
 <div
     bind:clientWidth={width}
     bind:clientHeight={height}
-    class="container {activeId === id ? 'active' : ''}"
+    class="container {appState.local.displayPaneOpen && activeId === id
+        ? 'active'
+        : ''} {showsSelectedCamera ? 'camera' : ''}"
     style="flex-grow: {size}"
     role="none"
     onmousedown={() => {
         holdingMouseButton = true;
     }}
     onmouseup={() => {
-        if (holdingMouseButton) {
+        if (holdingMouseButton && appState.local.displayPaneOpen) {
             if (activeId === id) {
                 activeId = 0;
             } else {
@@ -50,30 +59,34 @@
     }}
 >
     {#if display != null && display.target != null}
-        {#if display.properties.type === "EventDisplayProperties"}
-            <EventDisplay
-                deviceId={display.target.deviceId}
-                streamIndex={display.target.streamIndex}
-                parentWidth={width}
-                parentHeight={height}
-                onCancelClick={() => {
-                    holdingMouseButton = false;
-                }}
-                bind:properties={display.properties}
-            ></EventDisplay>
-        {:else if display.properties.type === "SampleDisplayProperties"}
-            <SampleDisplay
-                deviceId={display.target.deviceId}
-                streamIndex={display.target.streamIndex}
-                parentWidth={width}
-                parentHeight={height}
-                orientation={display.properties.orientation}
-                onCancelClick={() => {
-                    holdingMouseButton = false;
-                }}
-                properties={display.properties}
-            ></SampleDisplay>
-        {/if}
+        {#key `${display.target.deviceId}:${display.target.streamIndex}`}
+            {#key display.properties}
+                {#if display.properties.type === "EventDisplayProperties"}
+                    <EventDisplay
+                        deviceId={display.target.deviceId}
+                        streamIndex={display.target.streamIndex}
+                        parentWidth={width}
+                        parentHeight={height}
+                        onCancelClick={() => {
+                            holdingMouseButton = false;
+                        }}
+                        bind:properties={display.properties}
+                    ></EventDisplay>
+                {:else if display.properties.type === "SampleDisplayProperties"}
+                    <SampleDisplay
+                        deviceId={display.target.deviceId}
+                        streamIndex={display.target.streamIndex}
+                        parentWidth={width}
+                        parentHeight={height}
+                        orientation={display.properties.orientation}
+                        onCancelClick={() => {
+                            holdingMouseButton = false;
+                        }}
+                        properties={display.properties}
+                    ></SampleDisplay>
+                {/if}
+            {/key}
+        {/key}
     {/if}
 </div>
 
@@ -90,5 +103,19 @@
 
     .container.active {
         border: 1px solid var(--blue-1);
+    }
+
+    .container.camera {
+        border: 1px solid var(--yellow-1);
+    }
+
+    .container.active.camera::after {
+        content: "";
+        position: absolute;
+        inset: 3px;
+        border: 1px solid var(--blue-1);
+        border-radius: 5px;
+        pointer-events: none;
+        z-index: 2;
     }
 </style>

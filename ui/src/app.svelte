@@ -10,18 +10,20 @@
     import DevicePane from "./devicePane.svelte";
     import Workspace from "./workspace.svelte";
 
-    let devicePaneOpen: boolean = $state(false);
-    let displayPaneOpen: boolean = $state(false);
     let activeDisplayId: ContainerId = $state(0);
 </script>
 
 <main>
-    <StatusBar bind:devicePaneOpen bind:displayPaneOpen bind:activeDisplayId
+    <StatusBar
+        bind:devicePaneOpen={appState.local.devicePaneOpen}
+        bind:displayPaneOpen={appState.local.displayPaneOpen}
+        bind:activeDisplayId
     ></StatusBar>
     <div class="content">
-        <DevicePane open={devicePaneOpen}></DevicePane>
+        <DevicePane open={appState.local.devicePaneOpen}></DevicePane>
         <Workspace bind:activeDisplayId></Workspace>
-        <DisplayPane open={displayPaneOpen} {activeDisplayId}></DisplayPane>
+        <DisplayPane open={appState.local.displayPaneOpen} {activeDisplayId}
+        ></DisplayPane>
     </div>
     <Toaster
         closeButton

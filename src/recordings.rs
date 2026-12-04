@@ -214,7 +214,7 @@ pub fn read_recordings<HandleError>(
                     *zip = matches!(converted_files_statuses[0], FileStatus::Complete { .. });
                 }
             }
-            protocol::RecordingState::Ongoing | protocol::RecordingState::Incomplete {..} => {}
+            protocol::RecordingState::Ongoing | protocol::RecordingState::Incomplete { .. } => {}
             _ => unreachable!(),
         }
         recordings.push(protocol::Recording { name, state });
@@ -393,9 +393,12 @@ pub fn convert(
                                     overflows: u32::from_le_bytes(
                                         index_data[41..45].try_into().expect("4 bytes"),
                                     ),
-                                    previous_msb_t: u16::from_le_bytes(
+                                    previous_msb_t: match u16::from_le_bytes(
                                         index_data[45..47].try_into().expect("2 bytes"),
-                                    ),
+                                    ) {
+                                        u16::MAX => None,
+                                        previous_msb_t => Some(previous_msb_t),
+                                    },
                                     previous_lsb_t: u16::from_le_bytes(
                                         index_data[47..49].try_into().expect("2 bytes"),
                                     ),

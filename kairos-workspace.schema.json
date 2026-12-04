@@ -1,0 +1,190 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Kairos workspace",
+    "description": "Data directory, layout, displays, and camera parameters saved by Kairos. Kairos ignores unknown fields.",
+    "type": "object",
+    "required": ["format", "version", "layout", "layout_to_position", "displays", "cameras"],
+    "properties": {
+        "format": {
+            "const": "kairos-workspace"
+        },
+        "version": {
+            "const": 1
+        },
+        "data_directory": {
+            "description": "Directory of the recordings. The server uses it at startup unless --data-directory is given, and loading the workspace from a file switches to it. An empty string is ignored.",
+            "type": "string"
+        },
+        "layout": {
+            "enum": ["full", "h", "v", "hv1", "hv2", "vh1", "vh2", "hv1v2", "vh1h2"]
+        },
+        "layout_to_position": {
+            "description": "Divider positions of every layout, as fractions of the window size.",
+            "type": "object",
+            "required": ["full", "h", "v", "hv1", "hv2", "vh1", "vh2", "hv1v2", "vh1h2"],
+            "properties": {
+                "full": { "$ref": "#/$defs/positions", "maxItems": 0 },
+                "h": { "$ref": "#/$defs/positions", "minItems": 1, "maxItems": 1 },
+                "v": { "$ref": "#/$defs/positions", "minItems": 1, "maxItems": 1 },
+                "hv1": { "$ref": "#/$defs/positions", "minItems": 2, "maxItems": 2 },
+                "hv2": { "$ref": "#/$defs/positions", "minItems": 2, "maxItems": 2 },
+                "vh1": { "$ref": "#/$defs/positions", "minItems": 2, "maxItems": 2 },
+                "vh2": { "$ref": "#/$defs/positions", "minItems": 2, "maxItems": 2 },
+                "hv1v2": { "$ref": "#/$defs/positions", "minItems": 3, "maxItems": 3 },
+                "vh1h2": { "$ref": "#/$defs/positions", "minItems": 3, "maxItems": 3 }
+            }
+        },
+        "displays": {
+            "description": "Four displays. The displays shown by the layout (the first 1, 2, 3, or 4) must not be null.",
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+                "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/display" }]
+            }
+        },
+        "cameras": {
+            "description": "Camera parameters by serial number.",
+            "type": "object",
+            "additionalProperties": { "$ref": "#/$defs/camera" }
+        }
+    },
+    "allOf": [
+        {
+            "if": { "properties": { "layout": { "const": "full" } } },
+            "then": { "properties": { "displays": { "prefixItems": [{ "type": "object" }] } } }
+        },
+        {
+            "if": { "properties": { "layout": { "enum": ["h", "v"] } } },
+            "then": { "properties": { "displays": { "prefixItems": [{ "type": "object" }, { "type": "object" }] } } }
+        },
+        {
+            "if": { "properties": { "layout": { "enum": ["hv1", "hv2", "vh1", "vh2"] } } },
+            "then": {
+                "properties": {
+                    "displays": { "prefixItems": [{ "type": "object" }, { "type": "object" }, { "type": "object" }] }
+                }
+            }
+        },
+        {
+            "if": { "properties": { "layout": { "enum": ["hv1v2", "vh1h2"] } } },
+            "then": { "properties": { "displays": { "items": { "type": "object" } } } }
+        }
+    ],
+    "$defs": {
+        "positions": {
+            "type": "array",
+            "items": { "type": "number", "minimum": 0.1, "maximum": 0.9 }
+        },
+        "display": {
+            "type": "object",
+            "required": ["source", "properties"],
+            "properties": {
+                "source": {
+                    "anyOf": [
+                        { "type": "null" },
+                        {
+                            "type": "object",
+                            "required": ["serial", "stream_index"],
+                            "properties": {
+                                "serial": { "type": "string", "minLength": 1 },
+                                "stream_index": { "type": "integer", "minimum": 0, "maximum": 255 }
+                            }
+                        }
+                    ]
+                },
+                "properties": {
+                    "anyOf": [
+                        { "$ref": "#/$defs/event_display_properties" },
+                        { "$ref": "#/$defs/sample_display_properties" }
+                    ]
+                }
+            }
+        },
+        "event_display_properties": {
+            "type": "object",
+            "required": ["type", "colormap_index", "style", "tau", "timestamp", "reticle", "target_x", "target_y", "scale"],
+            "properties": {
+                "type": { "const": "EventDisplayProperties" },
+                "colormap_index": { "type": "integer", "minimum": 0, "maximum": 5 },
+                "style": { "type": "integer", "minimum": 0, "maximum": 2 },
+                "tau": { "type": "number", "minimum": 1, "maximum": 3600000000 },
+                "timestamp": { "type": "boolean" },
+                "reticle": { "type": "boolean" },
+                "target_x": { "type": "number", "minimum": -1000000, "maximum": 1000000 },
+                "target_y": { "type": "number", "minimum": -1000000, "maximum": 1000000 },
+                "scale": { "type": "number", "minimum": 1, "maximum": 50 }
+            }
+        },
+        "sample_display_properties": {
+            "type": "object",
+            "required": ["type", "orientation", "names_and_ranges_indices"],
+            "properties": {
+                "type": { "const": "SampleDisplayProperties" },
+                "orientation": { "enum": ["Auto", "Row", "Column"] },
+                "names_and_ranges_indices": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "prefixItems": [{ "type": "string" }, { "type": "integer", "minimum": 0, "maximum": 4 }]
+                    }
+                }
+            }
+        },
+        "camera": {
+            "type": "object",
+            "required": ["configuration", "lookback", "autostop", "autotrigger", "trigger_others"],
+            "properties": {
+                "configuration": {
+                    "description": "Kairos checks the configuration when it applies it to a camera: same fields and types as the configuration of the camera, and biases within the bounds of the camera.",
+                    "type": "object",
+                    "required": ["type", "configuration"],
+                    "properties": {
+                        "type": {
+                            "enum": [
+                                "inivation_davis346",
+                                "inivation_dvxplorer",
+                                "prophesee_evk1_gen4",
+                                "prophesee_evk3_hd",
+                                "prophesee_evk4",
+                                "centuryarks_vga",
+                                "lucid_triton"
+                            ]
+                        },
+                        "configuration": { "type": "object" }
+                    }
+                },
+                "lookback": {
+                    "type": "object",
+                    "required": ["enabled", "maximum_duration_us", "maximum_size_bytes"],
+                    "properties": {
+                        "enabled": { "type": "boolean" },
+                        "maximum_duration_us": { "type": "integer", "minimum": 50000, "maximum": 200000000 },
+                        "maximum_size_bytes": { "type": "integer", "minimum": 256000000, "maximum": 16384000000 }
+                    }
+                },
+                "autostop": {
+                    "type": "object",
+                    "required": ["enabled", "duration_us"],
+                    "properties": {
+                        "enabled": { "type": "boolean" },
+                        "duration_us": { "type": "integer", "minimum": 50000, "maximum": 200000000 }
+                    }
+                },
+                "autotrigger": {
+                    "type": "object",
+                    "required": ["enabled", "short_sliding_window", "long_sliding_window", "threshold"],
+                    "properties": {
+                        "enabled": { "type": "boolean" },
+                        "short_sliding_window": { "type": "integer", "minimum": 1, "maximum": 600 },
+                        "long_sliding_window": { "type": "integer", "minimum": 1, "maximum": 600 },
+                        "threshold": { "type": "number", "minimum": 1, "maximum": 1000 }
+                    }
+                },
+                "trigger_others": { "type": "boolean" }
+            }
+        }
+    }
+}

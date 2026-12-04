@@ -2,6 +2,7 @@
     import type { Recording } from "./appState.svelte";
     import appState from "./appState.svelte";
     import Button from "./button.svelte";
+    import DirectoryLink from "./directoryLink.svelte";
     import PopoverMask from "./popoverMask.svelte";
     import { convert, cancelConvert } from "./protocol.svelte";
     import * as utilities from "./utilities";
@@ -60,7 +61,8 @@
     <div class="property">
         <div class="name">Data directory</div>
         <div class="value">
-            {appState.sharedRecordings.data_directory}
+            <DirectoryLink path={appState.sharedRecordings.data_directory}
+            ></DirectoryLink>
         </div>
     </div>
     <div class="buttons">

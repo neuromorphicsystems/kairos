@@ -354,6 +354,8 @@ async function connect(
     for (const stream of idToStream.values()) {
         stream.abort();
     }
+    idToStream.clear();
+    messageStream = null;
     if (transport != null) {
         transport.close();
     }

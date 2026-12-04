@@ -6,13 +6,16 @@
         updateAutotrigger,
         updateConfiguration,
         updateLookback,
+        updateTriggerOthers,
     } from "./protocol.svelte";
     import appState from "./appState.svelte";
     import * as constants from "./constants";
     import * as deviceConfiguration from "./deviceConfiguration";
     import * as utilities from "./utilities";
     import Button from "./button.svelte";
+    import DirectoryLink from "./directoryLink.svelte";
     import Dropdown from "./dropdown.svelte";
+    import HelpLabel from "./helpLabel.svelte";
     import NumberInput from "./numberInput.svelte";
     import NumberInputWithSlider from "./numberInputWithSlider.svelte";
     import Switch from "./switch.svelte";
@@ -25,6 +28,10 @@
             : deviceConfiguration.groupsAndParameters(
                   appState.shared.devices[appState.local.deviceIndex]
                       .configuration,
+                  appState.shared.devices[appState.local.deviceIndex]
+                      .biases_bounds,
+                  appState.shared.devices[appState.local.deviceIndex]
+                      .default_configuration,
               ),
     );
     const recordState = $derived(
@@ -52,24 +59,17 @@
 
             <div class="properties">
                 <div class="property">
-                    <div class="name">Speed</div>
+                    <div class="name">Connection</div>
                     <div class="value">
                         {appState.shared.devices[appState.local.deviceIndex]
-                            .speed}
+                            .connection}
                     </div>
                 </div>
                 <div class="property">
-                    <div class="name">Bus and address</div>
+                    <div class="name">Location</div>
                     <div class="value monospace">
-                        {appState.shared.devices[
-                            appState.local.deviceIndex
-                        ].bus_number
-                            .toFixed(0)
-                            .padStart(3, "0")}:{appState.shared.devices[
-                            appState.local.deviceIndex
-                        ].address
-                            .toFixed(0)
-                            .padStart(3, "0")}
+                        {appState.shared.devices[appState.local.deviceIndex]
+                            .location}
                     </div>
                 </div>
             </div>
@@ -78,7 +78,8 @@
                 <div class="property">
                     <div class="name">Data directory</div>
                     <div class="value">
-                        {appState.shared.data_directory}
+                        <DirectoryLink path={appState.shared.data_directory}
+                        ></DirectoryLink>
                     </div>
                 </div>
                 <div class="property">
@@ -135,6 +136,23 @@
                             ></Button>
                         {/if}
                     </div>
+                    <Switch
+                        label={"Trigger others"}
+                        description={"Starting a recording on this camera (manually or with the autotrigger) also starts the other cameras. They stop when this camera's autostop expires or when it is stopped manually, unless another trigger keeps them recording."}
+                        rightSide={false}
+                        checked={appState.shared.devices[
+                            appState.local.deviceIndex
+                        ].trigger_others}
+                        onChange={enabled => {
+                            updateTriggerOthers(
+                                appState.shared.devices[
+                                    appState.local.deviceIndex
+                                ].id,
+                                enabled,
+                            );
+                        }}
+                        labelWidth={92}
+                    ></Switch>
                     {#if recordState.recording != null}
                         <div class="properties">
                             <div class="property">
@@ -167,6 +185,8 @@
             <div class="horizontal-line"></div>
             <Switch
                 label={"Lookback"}
+                description={"Keeps the most recent events in memory. Recordings (manual or automatic) start with this buffer, so they include the moments before the trigger."}
+                rightSide={false}
                 checked={appState.shared.devices[appState.local.deviceIndex]
                     .lookback.enabled}
                 onChange={enabled => {
@@ -276,6 +296,8 @@
             <div class="horizontal-line"></div>
             <Switch
                 label={"Autostop"}
+                description={"Stops recordings automatically after the duration below, counted from the last trigger (manual start or autotrigger)."}
+                rightSide={false}
                 checked={appState.shared.devices[appState.local.deviceIndex]
                     .autostop.enabled}
                 onChange={enabled => {
@@ -331,6 +353,8 @@
             <div class="horizontal-line"></div>
             <Switch
                 label={"Autotrigger"}
+                description={"Starts a recording automatically when the event rate rises suddenly (see the threshold below). A new trigger during a recording resets the autostop counter."}
+                rightSide={false}
                 checked={appState.shared.devices[appState.local.deviceIndex]
                     .autotrigger.enabled}
                 onChange={enabled => {
@@ -441,7 +465,13 @@
             {#each groupsAndParameters as group_and_parameters}
                 <div class="horizontal-line"></div>
                 <div class="group-label">
-                    {group_and_parameters[0]}
+                    <HelpLabel
+                        label={group_and_parameters[0]}
+                        description={deviceConfiguration.GROUP_DESCRIPTIONS[
+                            group_and_parameters[0]
+                        ]}
+                        rightSide={false}
+                    ></HelpLabel>
                 </div>
                 <div class="group">
                     {#each group_and_parameters[1] as parameter, index}

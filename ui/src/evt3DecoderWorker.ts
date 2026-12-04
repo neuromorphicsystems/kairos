@@ -19,10 +19,40 @@ import init, * as extension from "../extension/build/extension";
         type: constants.DECODE_TO_MAIN_READY,
     });
     let stream = null;
+    const postFrame = () => {
+        const glCurrentT = renderer.gl_current_t();
+        const displayT = renderer.display_t();
+        if (buffers.length === 0) {
+            console.error("decoder ran out of output buffers");
+            return;
+        }
+        const buffer = buffers.shift();
+        new Uint8Array(buffer, 0, ts_and_ons_pointer_byte_length).set(
+            new Uint8Array(
+                module.memory.buffer,
+                renderer.ts_and_ons_pointer(),
+                ts_and_ons_pointer_byte_length,
+            ),
+        );
+        self.postMessage(
+            {
+                type: constants.DECODE_TO_PAINT_BUFFER,
+                buffer,
+                glCurrentT,
+                displayT,
+            },
+            { transfer: [buffer] },
+        );
+    };
     self.addEventListener("message", ({ data }) => {
         switch (data.type) {
             case constants.MAIN_TO_DECODE_SETUP: {
                 stream = data.stream;
+                break;
+            }
+            case constants.MAIN_TO_DECODE_RESET: {
+                renderer.reset();
+                postFrame();
                 break;
             }
             case constants.TRANSPORT_TO_DECODE_BUFFER: {
@@ -54,33 +84,7 @@ import init, * as extension from "../extension/build/extension";
                         { transfer: [data.buffer] },
                     );
                     extension.render(renderer, size);
-                    const glCurrentT = renderer.gl_current_t();
-                    const displayT = renderer.display_t();
-                    if (buffers.length === 0) {
-                        console.error("decoder ran out of output buffers");
-                    } else {
-                        const buffer = buffers.shift();
-                        new Uint8Array(
-                            buffer,
-                            0,
-                            ts_and_ons_pointer_byte_length,
-                        ).set(
-                            new Uint8Array(
-                                module.memory.buffer,
-                                renderer.ts_and_ons_pointer(),
-                                ts_and_ons_pointer_byte_length,
-                            ),
-                        );
-                        self.postMessage(
-                            {
-                                type: constants.DECODE_TO_PAINT_BUFFER,
-                                buffer,
-                                glCurrentT,
-                                displayT,
-                            },
-                            { transfer: [buffer] },
-                        );
-                    }
+                    postFrame();
                     break;
                 }
             }

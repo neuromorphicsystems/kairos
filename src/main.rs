@@ -22,15 +22,35 @@ fn utc_string_path_safe(datetime: &chrono::DateTime<chrono::Local>) -> String {
     datetime.naive_utc().format("%FT%H-%M-%S%.6fZ").to_string()
 }
 
-fn data_directory_default_value() -> std::ffi::OsString {
-    match std::env::var("HOME") {
-        Ok(home) => std::path::PathBuf::from(home)
-            .join("kairos-data")
-            .into_os_string(),
+fn data_directory_default_value() -> std::path::PathBuf {
+    match std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+        Ok(home) => std::path::PathBuf::from(home).join("kairos-data"),
         _ => match std::env::current_dir() {
-            Ok(current_dir) => current_dir.join("kairos-data").into_os_string(),
-            _ => std::path::PathBuf::from("kairos-data").into_os_string(),
+            Ok(current_dir) => current_dir.join("kairos-data"),
+            _ => std::path::PathBuf::from("kairos-data"),
         },
+    }
+}
+
+fn preferences_directory_default_value() -> Option<std::path::PathBuf> {
+    if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|home| {
+            std::path::PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("Kairos")
+        })
+    } else if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA")
+            .map(|app_data| std::path::PathBuf::from(app_data).join("Kairos"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|directory| directory.is_absolute())
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
+            })
+            .map(|directory| directory.join("kairos"))
     }
 }
 
@@ -49,8 +69,21 @@ struct Args {
     #[arg(short = 's', long, default_value_t = 1usize << 30)]
     maximum_clients_buffering_memory: usize,
 
-    #[arg(short = 'd', long, default_value = data_directory_default_value())]
-    data_directory: std::path::PathBuf,
+    #[arg(short = 'd', long)]
+    data_directory: Option<std::path::PathBuf>,
+
+    #[arg(short = 'r', long)]
+    maximum_event_rate: Option<u32>,
+
+    #[arg(long)]
+    preferences_directory: Option<std::path::PathBuf>,
+
+    #[arg(long)]
+    udev_rules: bool,
+
+    #[cfg(windows)]
+    #[arg(long, hide = true)]
+    install_winusb_drivers: bool,
 }
 
 #[derive(Clone)]
@@ -100,6 +133,9 @@ struct Context {
     record_state_stack: std::sync::Arc<std::sync::Mutex<stack::Stack>>,
     notify_convert: std::sync::Arc<tokio::sync::Notify>,
     notify_convert_cancel: std::sync::Arc<tokio::sync::Notify>,
+    workspace_path: Option<std::path::PathBuf>,
+    workspace_error_reported: bool,
+    workspace_cameras: std::collections::HashMap<String, protocol::WorkspaceCamera>,
 }
 
 impl Context {
@@ -138,18 +174,62 @@ impl Context {
                     id: device.id.0,
                     name: device.properties.name.to_owned(),
                     serial: device.properties.serial.clone(),
-                    speed: device.properties.speed.to_string(),
-                    bus_number: device.properties.bus_number,
-                    address: device.properties.address,
+                    connection: device.properties.connection.clone(),
+                    location: device.properties.location.clone(),
                     streams: match *device.inner {
                         neuromorphic_drivers::Device::InivationDavis346(_) => Vec::new(),
                         neuromorphic_drivers::Device::InivationDvxplorer(_) => Vec::new(),
                         neuromorphic_drivers::Device::PropheseeEvk3Hd(_) => {
                             use neuromorphic_drivers::devices::prophesee_evk3_hd;
-                            vec![protocol::Stream::Evt3 {
-                                width: prophesee_evk3_hd::PROPERTIES.width,
-                                height: prophesee_evk3_hd::PROPERTIES.height,
-                            }]
+                            vec![
+                                protocol::Stream::Evt3 {
+                                    width: prophesee_evk3_hd::PROPERTIES.width,
+                                    height: prophesee_evk3_hd::PROPERTIES.height,
+                                },
+                                protocol::Stream::Samples {
+                                    illuminance: false,
+                                    temperature: false,
+                                },
+                            ]
+                        }
+                        neuromorphic_drivers::Device::PropheseeEvk1Gen4(_) => {
+                            use neuromorphic_drivers::devices::prophesee_evk1_gen4;
+                            vec![
+                                protocol::Stream::Evt3 {
+                                    width: prophesee_evk1_gen4::PROPERTIES.width,
+                                    height: prophesee_evk1_gen4::PROPERTIES.height,
+                                },
+                                protocol::Stream::Samples {
+                                    illuminance: false,
+                                    temperature: false,
+                                },
+                            ]
+                        }
+                        neuromorphic_drivers::Device::CenturyarksVga(_) => {
+                            use neuromorphic_drivers::devices::centuryarks_vga;
+                            vec![
+                                protocol::Stream::Evt3 {
+                                    width: centuryarks_vga::PROPERTIES.width,
+                                    height: centuryarks_vga::PROPERTIES.height,
+                                },
+                                protocol::Stream::Samples {
+                                    illuminance: false,
+                                    temperature: false,
+                                },
+                            ]
+                        }
+                        neuromorphic_drivers::Device::LucidTriton(_) => {
+                            use neuromorphic_drivers::devices::lucid_triton;
+                            vec![
+                                protocol::Stream::Evt3 {
+                                    width: lucid_triton::PROPERTIES.width,
+                                    height: lucid_triton::PROPERTIES.height,
+                                },
+                                protocol::Stream::Samples {
+                                    illuminance: false,
+                                    temperature: true,
+                                },
+                            ]
                         }
                         neuromorphic_drivers::Device::PropheseeEvk4(_) => {
                             use neuromorphic_drivers::devices::prophesee_evk4;
@@ -158,14 +238,20 @@ impl Context {
                                     width: prophesee_evk4::PROPERTIES.width,
                                     height: prophesee_evk4::PROPERTIES.height,
                                 },
-                                protocol::Stream::Evk4Samples,
+                                protocol::Stream::Samples {
+                                    illuminance: true,
+                                    temperature: true,
+                                },
                             ]
                         }
                     },
                     configuration: device.inner.current_configuration(),
+                    default_configuration: device.inner.default_configuration(),
+                    biases_bounds: device.inner.biases_bounds(),
                     lookback: record_configuration_guard.lookback,
                     autostop: record_configuration_guard.autostop,
                     autotrigger: record_configuration_guard.autotrigger,
+                    trigger_others: record_configuration_guard.trigger_others,
                 }
             })
             .collect();
@@ -184,45 +270,109 @@ impl Context {
 async fn main() -> Result<(), anyhow::Error> {
     let time_reference = std::time::Instant::now();
     let args = Args::parse();
-    println!(
-        "{} | Listening for HTTP requests on port {}",
-        now_utc_string(),
-        args.http_port
-    );
+    if args.udev_rules {
+        print!("{}", neuromorphic_drivers::UDEV_RULES);
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if args.install_winusb_drivers {
+        std::process::exit(match neuromorphic_drivers::winusb::install() {
+            Ok(_) => 0,
+            Err(error) => error.raw_os_error().unwrap_or(1),
+        });
+    }
     let tcp_listener =
         tokio::net::TcpListener::bind((std::net::Ipv4Addr::new(0, 0, 0, 0), args.http_port))
             .await?;
+    println!(
+        "{} | Listening for HTTP requests on port {}",
+        now_utc_string(),
+        tcp_listener.local_addr()?.port()
+    );
+    #[cfg(windows)]
+    std::thread::spawn(|| {
+        match std::env::current_exe().and_then(|program| {
+            neuromorphic_drivers::winusb::install_elevated(&program, "--install-winusb-drivers")
+        }) {
+            Ok(true) => println!("{} | Installed WinUSB drivers", now_utc_string()),
+            Ok(false) => (),
+            Err(error) => println!(
+                "{} | Installing WinUSB drivers failed: {}",
+                now_utc_string(),
+                error
+            ),
+        }
+    });
+
+    let workspace_path = args
+        .preferences_directory
+        .clone()
+        .or_else(preferences_directory_default_value)
+        .map(|directory| directory.join("workspace.json"));
+    match workspace_path.as_ref() {
+        Some(workspace_path) => println!(
+            "{} | Workspace file {}",
+            now_utc_string(),
+            workspace_path.to_string_lossy()
+        ),
+        None => println!(
+            "{} | No preferences directory, the workspace will not be saved",
+            now_utc_string()
+        ),
+    }
+    let workspace = workspace_path
+        .as_ref()
+        .and_then(|workspace_path| std::fs::read_to_string(workspace_path).ok());
+    let data_directory = args
+        .data_directory
+        .or_else(|| {
+            serde_json::from_str::<serde_json::Value>(workspace.as_deref()?)
+                .ok()?
+                .get("data_directory")?
+                .as_str()
+                .filter(|data_directory| !data_directory.is_empty())
+                .map(std::path::PathBuf::from)
+        })
+        .unwrap_or_else(data_directory_default_value);
+    println!(
+        "{} | Data directory {}",
+        now_utc_string(),
+        data_directory.to_string_lossy()
+    );
 
     let mut errors = Vec::new();
+    if let Err(error) = std::fs::create_dir_all(&data_directory) {
+        errors.push(format!(
+            "Creating \"{}\" failed ({})",
+            data_directory.to_string_lossy(),
+            error
+        ));
+    }
     if let Err(error) = recordings::process_write_files(
-        &args
-            .data_directory
-            .join(recordings::RECORDINGS_DIRECTORY_NAME),
+        &data_directory.join(recordings::RECORDINGS_DIRECTORY_NAME),
         recordings::Action::Rename,
     ) {
         errors.push(format!(
             "Renaming partial recordings from {} raised an error: {}",
-            args.data_directory.to_string_lossy(),
+            data_directory.to_string_lossy(),
             error
         ));
     }
     if let Err(error) = recordings::process_write_files(
-        &args
-            .data_directory
-            .join(recordings::CONVERTED_RECORDINGS_DIRECTORY_NAME),
+        &data_directory.join(recordings::CONVERTED_RECORDINGS_DIRECTORY_NAME),
         recordings::Action::Delete,
     ) {
         errors.push(format!(
             "Deleting partially converted recordings from {} raised an error: {}",
-            args.data_directory.to_string_lossy(),
+            data_directory.to_string_lossy(),
             error
         ));
     }
     let mut recordings = Vec::new();
-    recordings::read_recordings(&args.data_directory, &mut recordings, |error| {
+    recordings::read_recordings(&data_directory, &mut recordings, |error| {
         errors.push(format!(
             "Reading recordings from {} raised an error: {}",
-            args.data_directory.to_string_lossy(),
+            data_directory.to_string_lossy(),
             error
         ));
     });
@@ -239,13 +389,13 @@ async fn main() -> Result<(), anyhow::Error> {
         next_client_id: client::ClientId(0),
         id_to_client: std::collections::HashMap::new(),
         shared_client_state: protocol::SharedClientState {
-            data_directory: args.data_directory.to_string_lossy().to_string(),
+            data_directory: data_directory.to_string_lossy().to_string(),
             disk_available_and_total_space: None,
             devices: Vec::new(),
             errors,
         },
         shared_recordings_state: protocol::SharedRecordingsState {
-            data_directory: args.data_directory.to_string_lossy().to_string(),
+            data_directory: data_directory.to_string_lossy().to_string(),
             recordings,
         },
         id_to_device: std::collections::HashMap::new(),
@@ -270,6 +420,12 @@ async fn main() -> Result<(), anyhow::Error> {
         ))),
         notify_convert: notify_convert.clone(),
         notify_convert_cancel: notify_convert_cancel.clone(),
+        workspace_cameras: workspace
+            .as_deref()
+            .map(protocol::workspace_cameras)
+            .unwrap_or_default(),
+        workspace_path,
+        workspace_error_reported: false,
     }));
 
     {
@@ -285,35 +441,86 @@ async fn main() -> Result<(), anyhow::Error> {
                             .filter(|device| {
                                 device.serial.is_ok()
                                     && context_guard.id_to_device.iter().all(
-                                        |(_, listed_device)| {
-                                            device.bus_number != listed_device.properties.bus_number
-                                                || device.address
-                                                    != listed_device.properties.address
+                                        |(_, opened_device)| {
+                                            device.location.to_string()
+                                                != opened_device.properties.location
                                         },
                                     )
+                            })
+                            .map(|device| {
+                                let camera = device.serial.as_ref().ok().and_then(|serial| {
+                                    context_guard.workspace_cameras.get(serial).cloned()
+                                });
+                                (device, camera)
                             })
                             .collect()
                     };
                     if !new_listed_devices.is_empty() {
                         let mut devices_and_proxies = Vec::with_capacity(new_listed_devices.len());
-                        for listed_device in new_listed_devices {
-                            if let Ok((flag, event_loop)) =
-                                neuromorphic_drivers::flag_and_event_loop()
-                            {
-                                if let Ok(device) =
-                                    listed_device.open(None, None, event_loop, flag.clone())
-                                {
-                                    devices_and_proxies.push(device::create_device_and_proxies(
-                                        device::DeviceId(next_device_id),
-                                        listed_device,
-                                        device,
-                                        flag,
+                        let mut errors = Vec::new();
+                        for (listed_device, camera) in new_listed_devices {
+                            let open = |configuration: Option<
+                                neuromorphic_drivers::Configuration,
+                            >| {
+                                let configuration = match listed_device.device_type {
+                                    neuromorphic_drivers::Type::PropheseeEvk4
+                                        if configuration.is_some()
+                                            || args.maximum_event_rate.is_some() =>
+                                    {
+                                        let mut configuration = match configuration {
+                                            Some(neuromorphic_drivers::Configuration::PropheseeEvk4(
+                                                configuration,
+                                            )) => configuration,
+                                            _ => neuromorphic_drivers::prophesee_evk4::DEFAULT_CONFIGURATION,
+                                        };
+                                        configuration.rate_limiter =
+                                            args.maximum_event_rate.map(|maximum_event_rate| {
+                                                neuromorphic_drivers::prophesee_evk4::RateLimiter {
+                                                    reference_period_us: 200,
+                                                    maximum_events_per_period: maximum_event_rate
+                                                        / 5000,
+                                                }
+                                            });
+                                        Some(neuromorphic_drivers::Configuration::PropheseeEvk4(
+                                            configuration,
+                                        ))
+                                    }
+                                    _ => configuration,
+                                };
+                                let (flag, event_loop) =
+                                    neuromorphic_drivers::flag_and_event_loop()
+                                        .map_err(|error| error.to_string())?;
+                                listed_device
+                                    .open(configuration, None, event_loop, flag.clone())
+                                    .map(|device| (device, flag))
+                                    .map_err(|error| error.to_string())
+                            };
+                            let opened = match open(
+                                camera.as_ref().map(|camera| camera.configuration.clone()),
+                            ) {
+                                Err(error) if camera.is_some() => {
+                                    errors.push(format!(
+                                        "Opening {} with its saved configuration failed ({}), its default configuration is used instead",
+                                        listed_device.serial.as_deref().unwrap_or("?"),
+                                        error
                                     ));
-                                    next_device_id = (next_device_id + 1) % 0x1000000;
+                                    open(None)
                                 }
+                                result => result,
+                            };
+                            if let Ok((device, flag)) = opened {
+                                devices_and_proxies.push(device::create_device_and_proxies(
+                                    device::DeviceId(next_device_id),
+                                    listed_device,
+                                    device,
+                                    flag,
+                                    camera.as_ref(),
+                                ));
+                                next_device_id = (next_device_id + 1) % 0x1000000;
                             }
                         }
                         let mut context_guard = context.blocking_lock();
+                        context_guard.shared_client_state.errors.extend(errors);
                         for (device, device_sampler, device_proxy) in devices_and_proxies {
                             {
                                 let mut router_guard = context_guard
@@ -499,8 +706,7 @@ async fn main() -> Result<(), anyhow::Error> {
                     |error| {
                         errors.push(format!(
                             "Reading recordings from {} raised an error: {}",
-                            args.data_directory.to_string_lossy(),
-                            error
+                            data_directory, error
                         ));
                     },
                 );
@@ -785,27 +991,31 @@ async fn handle_http_request(
                             Some(endpoint) => (endpoint.hash.clone(), endpoint.port),
                             None => {
                                 let identity = wtransport::Identity::self_signed(&[host])?;
-                                let endpoint = Endpoint::new(
+                                let mut endpoint = Endpoint::new(
                                     match reuse_port {
                                         Some(reuse_port) => reuse_port,
                                         None => {
                                             let new_port = context_guard.next_transport_port;
-                                            context_guard.next_transport_port += 1;
+                                            if new_port != 0 {
+                                                context_guard.next_transport_port += 1;
+                                            }
                                             new_port
                                         }
                                     },
                                     &identity,
                                 )?;
+                                let transport_server = wtransport::Endpoint::server(
+                                    wtransport::ServerConfig::builder()
+                                        .with_bind_default(endpoint.port)
+                                        .with_identity(identity)
+                                        .build(),
+                                )?;
+                                endpoint.port = transport_server.local_addr()?.port();
                                 tokio::spawn(handle_transport_server(
                                     context.clone(),
                                     endpoint.terminate.clone(),
                                     endpoint.terminated.clone(),
-                                    wtransport::Endpoint::server(
-                                        wtransport::ServerConfig::builder()
-                                            .with_bind_default(endpoint.port)
-                                            .with_identity(identity)
-                                            .build(),
-                                    )?,
+                                    transport_server,
                                 ));
                                 println!(
                                     "{} | Listening for Transport requests on {}:{}",

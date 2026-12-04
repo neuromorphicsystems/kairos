@@ -1,11 +1,17 @@
 <script lang="ts">
+    import HelpLabel from "./helpLabel.svelte";
+
     let {
         label,
+        description,
+        rightSide,
         checked = $bindable(),
         labelWidth,
         onChange,
     }: {
         label: string;
+        description: string;
+        rightSide: boolean;
         checked: boolean;
         labelWidth: number;
         onChange?: (boolean) => void;
@@ -13,7 +19,9 @@
 </script>
 
 <div class="switch">
-    <div class="label" style="width: {labelWidth}px">{@html label}</div>
+    <div class="label" style="width: {labelWidth}px">
+        <HelpLabel {label} {description} {rightSide}></HelpLabel>
+    </div>
     <div
         class="switch-container {checked ? 'active' : ''}"
         onclick={() => {

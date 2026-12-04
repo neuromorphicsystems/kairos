@@ -1,8 +1,10 @@
 import * as constants from "./constants";
 import SamplePainter from "./samplePainter";
 
-class Evk4SamplesDecoder {
+class SamplesDecoder {
     painter: SamplePainter;
+    illuminance: boolean;
+    temperature: boolean;
     handleBuffer: (
         streamId: number,
         sourceId: number,
@@ -11,6 +13,8 @@ class Evk4SamplesDecoder {
 
     constructor(
         painter: SamplePainter,
+        illuminance: boolean,
+        temperature: boolean,
         handleBuffer: (
             streamId: number,
             sourceId: number,
@@ -18,6 +22,8 @@ class Evk4SamplesDecoder {
         ) => void,
     ) {
         this.painter = painter;
+        this.illuminance = illuminance;
+        this.temperature = temperature;
         this.handleBuffer = handleBuffer;
     }
 
@@ -68,8 +74,8 @@ class Evk4SamplesDecoder {
                     .padStart(2, "0")}:${secondsDeciseconds} UTC`,
                 [
                     [onEventRate + offEventRate, onEventRate, offEventRate],
-                    [illuminance],
-                    [temperature],
+                    ...(this.illuminance ? [[illuminance]] : []),
+                    ...(this.temperature ? [[temperature]] : []),
                     [risingTriggerCount, fallingTriggerCount],
                     [
                         autotriggerShortValue,
@@ -81,11 +87,11 @@ class Evk4SamplesDecoder {
             );
         } else {
             console.error(
-                `EVK4 sample has an unexpected size (${size} B, expected 44 B)`,
+                `sample has an unexpected size (${size} B, expected 44 B)`,
             );
         }
         this.handleBuffer(data.streamId, data.sourceId, data.buffer);
     }
 }
 
-export default Evk4SamplesDecoder;
+export default SamplesDecoder;

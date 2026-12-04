@@ -1,5 +1,5 @@
 import type { Layout } from "./constants";
-import type { Configuration } from "./deviceConfiguration";
+import type { BiasesBounds, Configuration } from "./deviceConfiguration";
 
 import * as utilities from "./utilities";
 import * as constants from "./constants";
@@ -10,11 +10,13 @@ interface Evt3Stream {
     height: number;
 }
 
-interface Evk4SamplesStream {
-    type: "Evk4Samples";
+interface SamplesStream {
+    type: "Samples";
+    illuminance: boolean;
+    temperature: boolean;
 }
 
-export type Stream = Evt3Stream | Evk4SamplesStream;
+export type Stream = Evt3Stream | SamplesStream;
 
 export interface Lookback {
     enabled: boolean;
@@ -34,18 +36,20 @@ export interface Autotrigger {
     threshold: number;
 }
 
-interface Device {
+export interface Device {
     id: number;
     name: string;
     serial: string;
-    speed: string;
-    bus_number: number;
-    address: number;
+    connection: string;
+    location: string;
     streams: Stream[];
     configuration: Configuration;
+    default_configuration: Configuration;
+    biases_bounds: BiasesBounds;
     lookback: Lookback;
     autostop: Autostop;
     autotrigger: Autotrigger;
+    trigger_others: boolean;
 }
 
 interface SharedState {
@@ -97,14 +101,16 @@ export function defaultNamesAndRanges(stream: Stream): [string, number][] {
         return [];
     }
     switch (stream.type) {
-        case "Evk4Samples": {
-            return [
-                ["Event rate", 3],
-                ["Illuminance", 3],
-                ["Temperature", 0],
-                ["External events", 0],
-                ["Autotrigger", 0],
-            ];
+        case "Samples": {
+            const namesAndRanges: [string, number][] = [["Event rate", 3]];
+            if (stream.illuminance) {
+                namesAndRanges.push(["Illuminance", 3]);
+            }
+            if (stream.temperature) {
+                namesAndRanges.push(["Temperature", 0]);
+            }
+            namesAndRanges.push(["External events", 0], ["Autotrigger", 0]);
+            return namesAndRanges;
         }
         default:
             throw new Error(
@@ -124,11 +130,17 @@ export function defaultSampleDisplayProperties(
     };
 }
 
-interface Display {
+export interface DisplaySource {
+    serial: string;
+    streamIndex: number;
+}
+
+export interface Display {
+    source: DisplaySource | null;
     target: {
         deviceId: number;
         streamIndex: number;
-    };
+    } | null;
     properties: EventDisplayProperties | SampleDisplayProperties;
 }
 
@@ -137,8 +149,41 @@ interface LocalState {
     layout: Layout;
     layoutToPosition: { [key in Layout]: number[] };
     deviceIndex: number | null;
+    devicePaneOpen: boolean;
+    displayPaneOpen: boolean;
     displays: [Display, Display, Display, Display];
     nextErrorIndex: number;
+}
+
+export function defaultLayoutToPosition(): { [key in Layout]: number[] } {
+    return {
+        full: [],
+        h: [0.75],
+        hv1: [0.5, 0.5],
+        hv2: [0.5, 0.5],
+        v: [0.5],
+        vh1: [0.5, 0.5],
+        vh2: [0.5, 0.5],
+        hv1v2: [0.5, 0.5, 0.5],
+        vh1h2: [0.5, 0.5, 0.5],
+    };
+}
+
+export function defaultDisplays(): [Display, Display, Display, Display] {
+    return [
+        {
+            source: null,
+            target: null,
+            properties: defaultEventDisplayProperties(),
+        },
+        {
+            source: null,
+            target: null,
+            properties: defaultSampleDisplayProperties(null),
+        },
+        null,
+        null,
+    ];
 }
 
 export interface RecordState {
@@ -208,33 +253,87 @@ const appState: AppState = $state({
     local: {
         connectionStatus: "connecting",
         layout: "h",
-        layoutToPosition: {
-            full: [],
-            h: [0.75],
-            hv1: [0.5, 0.5],
-            hv2: [0.5, 0.5],
-            v: [0.5],
-            vh1: [0.5, 0.5],
-            vh2: [0.5, 0.5],
-            hv1v2: [0.5, 0.5, 0.5],
-            vh1h2: [0.5, 0.5, 0.5],
-        },
+        layoutToPosition: defaultLayoutToPosition(),
         deviceIndex: null,
-        displays: [
-            {
-                target: null,
-                properties: defaultEventDisplayProperties(),
-            },
-            {
-                target: null,
-                properties: defaultSampleDisplayProperties(null),
-            },
-            null,
-            null,
-        ],
+        devicePaneOpen: false,
+        displayPaneOpen: false,
+        displays: defaultDisplays(),
         nextErrorIndex: 0,
     },
     deviceIdToRecordState: {},
 });
+
+export function attachDisplays() {
+    const devices = appState.shared.devices;
+    for (const display of appState.local.displays) {
+        if (display == null) {
+            continue;
+        }
+        const type =
+            display.properties.type === "EventDisplayProperties"
+                ? "Evt3"
+                : "Samples";
+        const matches = (device: Device, streamIndex: number) =>
+            device.streams[streamIndex]?.type === type;
+        const preferred =
+            display.source == null
+                ? null
+                : devices.find(
+                      device =>
+                          device.serial === display.source.serial &&
+                          matches(device, display.source.streamIndex),
+                  );
+        let target = display.target;
+        if (preferred != null) {
+            target = {
+                deviceId: preferred.id,
+                streamIndex: display.source.streamIndex,
+            };
+        } else if (
+            target == null ||
+            !devices.some(
+                device =>
+                    device.id === target.deviceId &&
+                    matches(device, target.streamIndex),
+            )
+        ) {
+            const device = devices.find(device =>
+                device.streams.some(stream => stream.type === type),
+            );
+            target =
+                device == null
+                    ? null
+                    : {
+                          deviceId: device.id,
+                          streamIndex: device.streams.findIndex(
+                              stream => stream.type === type,
+                          ),
+                      };
+        }
+        if (
+            target?.deviceId === display.target?.deviceId &&
+            target?.streamIndex === display.target?.streamIndex
+        ) {
+            continue;
+        }
+        display.target = target;
+        if (
+            target != null &&
+            display.properties.type === "SampleDisplayProperties"
+        ) {
+            const previous = display.properties.namesAndRangesIndices;
+            display.properties.namesAndRangesIndices = defaultNamesAndRanges(
+                devices.find(device => device.id === target.deviceId).streams[
+                    target.streamIndex
+                ],
+            ).map(([name, rangeIndex]) => [
+                name,
+                previous.find(([previousName]) => previousName === name)?.[1] ??
+                    rangeIndex,
+            ]);
+            display.properties.hash = utilities.nextUnique();
+        }
+    }
+}
 
 export default appState;

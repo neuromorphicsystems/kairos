@@ -1,12 +1,14 @@
 <script lang="ts">
     import type { ContainerId } from "./constants";
     import type {
+        DisplaySource,
         EventDisplayProperties,
         SampleDisplayProperties,
         Stream,
     } from "./appState.svelte";
 
     import appState, {
+        attachDisplays,
         defaultEventDisplayProperties,
         defaultSampleDisplayProperties,
         defaultNamesAndRanges,
@@ -34,6 +36,7 @@
         label: string;
         stream: Stream;
         propertiesType: "EventDisplayProperties" | "SampleDisplayProperties";
+        source: DisplaySource | null;
         target: {
             deviceId: number;
             streamIndex: number;
@@ -66,6 +69,7 @@
                         stream.type === "Evt3"
                             ? "EventDisplayProperties"
                             : "SampleDisplayProperties",
+                    source: { serial: device.serial, streamIndex },
                     target: { deviceId: device.id, streamIndex },
                 });
                 ++index;
@@ -80,6 +84,7 @@
                 label: "Events – Any source",
                 stream: null,
                 propertiesType: "EventDisplayProperties",
+                source: null,
                 target: null,
             });
             ++index;
@@ -90,6 +95,7 @@
                 label: "Samples – Any source",
                 stream: null,
                 propertiesType: "SampleDisplayProperties",
+                source: null,
                 target: null,
             });
             ++index;
@@ -173,7 +179,9 @@
                             }
                         }
                     }
-                    display.target = sources[newSelectedIndex].target;
+                    display.source = newSource.source;
+                    display.target = newSource.target;
+                    attachDisplays();
                 }}
             ></Dropdown>
             {#if display.properties.type === "EventDisplayProperties"}
@@ -198,11 +206,15 @@
                 ></Dropdown>
                 <Switch
                     label={"Timestamp"}
+                    description={"Shows the date and time (UTC, computer clock) at which the displayed events were received."}
+                    rightSide={true}
                     bind:checked={display.properties.timestamp}
                     labelWidth={71}
                 ></Switch>
                 <Switch
                     label={"Reticle"}
+                    description={"Shows lines that mark the center of the display."}
+                    rightSide={true}
                     bind:checked={display.properties.reticle}
                     labelWidth={71}
                 ></Switch>

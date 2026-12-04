@@ -19,7 +19,7 @@ interface YAxis {
     logarithmic: boolean;
 }
 
-interface ChartProperties {
+export interface ChartProperties {
     name: string;
     yAxes: [YAxis, YAxis | null];
     curves: Curve[];
@@ -604,6 +604,23 @@ class SamplePainter {
                     chart.collection.timestamps[
                         chart.collection.timestamps.length - 1
                     ];
+            }
+        }
+        this.update = true;
+    }
+
+    reset() {
+        this.timestamps = [];
+        for (const collection of this.collections) {
+            if (collection != null) {
+                collection.timestamps = [];
+                collection.labels = [];
+                collection.extendedLabels = [];
+                for (const curveToData of collection.chartToCurvesToData) {
+                    for (const data of curveToData) {
+                        data.length = 0;
+                    }
+                }
             }
         }
         this.update = true;
