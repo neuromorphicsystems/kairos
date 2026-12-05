@@ -1,3 +1,21 @@
+<p align="center">
+    <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="banner-dark.png">
+        <img src="banner-light.png" width="530" alt="Kairos">
+    </picture>
+</p>
+
+- [Download](#download)
+- [Build from source](#build-from-source)
+- [Local development](#local-development)
+- [Desktop application](#desktop-application)
+- [Workspace](#workspace)
+- [Format specification](#format-specification)
+  - [Events (.raw.kai)](#events-rawkai)
+  - [USB packets timings (.index.kai)](#usb-packets-timings-indexkai)
+  - [Samples (.samples.kai)](#samples-sampleskai)
+
+
 # Download
 
 - macOS: [Apple Silicon](https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-mac-arm64.dmg), [Intel](https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-mac-x64.dmg)
@@ -78,7 +96,7 @@ The _./electron_ directory wraps the server and the interface in a desktop appli
 
     Run `npm start` instead of `npm run package` to run the application without packaging it.
 
-Pushing a version tag (three numbers, for example `0.2.0`) builds the installers for Linux, macOS, and Windows with GitHub Actions and attaches them to a GitHub release (see _Download_ above).
+Publishing a GitHub release with a version tag (three numbers, for example `0.2.0`), or pushing such a tag, builds the installers for Linux, macOS, and Windows with GitHub Actions and attaches them to the release (see _Download_ above).
 
 On Linux, Kairos needs _/etc/udev/rules.d/65-neuromorphic-drivers.rules_ to access USB cameras. If the file is missing, the desktop application asks for an administrator password with pkexec at startup, writes the output of `kairos --udev-rules` to it, and reloads the udev rules, so connected cameras work without replugging them. `kairos --udev-rules` prints `neuromorphic_drivers::UDEV_RULES`, hence the rules match the neuromorphic-drivers version in _Cargo.lock_.
 
