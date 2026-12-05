@@ -415,6 +415,11 @@ async fn main() -> Result<(), anyhow::Error> {
         id_to_client: std::collections::HashMap::new(),
         shared_client_state: protocol::SharedClientState {
             data_directory: data_directory.to_string_lossy().to_string(),
+            preferences_directory: workspace_path
+                .as_ref()
+                .and_then(|workspace_path| workspace_path.parent())
+                .map(|directory| directory.to_string_lossy().to_string())
+                .unwrap_or_default(),
             disk_available_and_total_space: None,
             devices: Vec::new(),
             errors,

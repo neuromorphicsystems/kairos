@@ -13,8 +13,9 @@
     onclick={() => {
         if (onClose) {
             onClose();
+        } else {
+            open = false;
         }
-        open = false;
     }}
     role="none"
 ></div>

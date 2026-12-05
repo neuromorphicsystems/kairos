@@ -168,7 +168,7 @@ transportWorker.addEventListener("message", ({ data }) => {
                                     type: "BackupWorkspace",
                                 });
                                 toast.error(
-                                    `The saved workspace could not be loaded, the default workspace is used instead (${error.message}). A copy of the saved workspace is kept in workspace.json.backup in the preferences directory.`,
+                                    `The saved workspace could not be loaded, the default workspace is used instead (${error.message}). A copy of the saved workspace is kept in workspace.json.backup in the preferences directory (${appState.shared.preferences_directory}).`,
                                     { duration: Number.POSITIVE_INFINITY },
                                 );
                             }

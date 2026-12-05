@@ -54,6 +54,7 @@ export interface Device {
 
 interface SharedState {
     data_directory: string;
+    preferences_directory: string;
     disk_available_and_total_space: [number, number] | null;
     devices: Device[];
     errors: string[];
@@ -242,6 +243,7 @@ interface AppState {
 const appState: AppState = $state({
     shared: {
         data_directory: "",
+        preferences_directory: "",
         disk_available_and_total_space: null,
         devices: [],
         errors: [],

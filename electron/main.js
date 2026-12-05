@@ -170,8 +170,11 @@ function createWindow(httpPort) {
     return window;
 }
 
-ipcMain.handle("show-item-in-folder", (_, directory) =>
-    shell.showItemInFolder(directory),
+ipcMain.handle("open-directory", (_, directory) =>
+    fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory() &&
+    (process.platform !== "darwin" || path.extname(directory) === "")
+        ? shell.openPath(directory)
+        : shell.showItemInFolder(directory),
 );
 
 app.on("window-all-closed", () => {

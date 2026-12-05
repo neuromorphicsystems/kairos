@@ -107,6 +107,7 @@ pub fn workspace_cameras(workspace: &str) -> std::collections::HashMap<String, W
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SharedClientState {
     pub data_directory: String,
+    pub preferences_directory: String,
     pub disk_available_and_total_space: Option<(u64, u64)>,
     pub devices: Vec<Device>,
     pub errors: Vec<String>,

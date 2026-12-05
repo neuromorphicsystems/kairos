@@ -5,6 +5,8 @@
     </picture>
 </p>
 
+<p align="center">Kairos displays and records data from event cameras.</p>
+
 - [Download](#download)
 - [Build from source](#build-from-source)
 - [Local development](#local-development)
@@ -19,7 +21,13 @@
 # Download
 
 - macOS: [Apple Silicon](https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-mac-arm64.dmg), [Intel](https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-mac-x64.dmg)
+
+    The application is not notarized, so macOS blocks it the first time. Click Done in the warning, click Open Anyway in System Settings > Privacy & Security (in the Security section), then open Kairos again and confirm. Alternatively, run `xattr -dr com.apple.quarantine /Applications/Kairos.app` after copying Kairos to _Applications_.
+
 - Windows: [x64](https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-win-x64.exe), [ARM64](https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-win-arm64.exe)
+
+    The installer is not signed. If Windows protects your PC, select More info > Run anyway.
+
 - Debian and Ubuntu:
 
     ```sh
@@ -35,7 +43,7 @@
     ./Kairos.AppImage
     ```
 
-The macOS application is not notarized. Open it with right click > Open the first time, or allow it in System Settings > Privacy & Security. The Windows installer is not signed. If Windows protects your PC, select More info > Run anyway. On Linux, Kairos asks for an administrator password at first start to install the udev rules that give it access to USB cameras.
+On Linux, Kairos asks for an administrator password at first start to install the udev rules that give it access to USB cameras.
 
 # Build from source
 

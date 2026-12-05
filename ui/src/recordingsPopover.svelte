@@ -55,7 +55,7 @@
     }
 </script>
 
-<PopoverMask bind:open {onClose}></PopoverMask>
+<PopoverMask {open} {onClose}></PopoverMask>
 
 <div class="content {open ? '' : 'hidden'}" style="left: {left}px">
     <div class="property">

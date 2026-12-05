@@ -1,5 +1,5 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("kairos", {
-    showItemInFolder: path => ipcRenderer.invoke("show-item-in-folder", path),
+    openDirectory: path => ipcRenderer.invoke("open-directory", path),
 });
