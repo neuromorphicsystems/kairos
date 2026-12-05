@@ -225,8 +225,8 @@ impl<'a> Index<'a> {
         index_file: &mut std::io::BufWriter<std::fs::File>,
     ) -> (u64, std::io::Result<()>) {
         match self.state {
-            neuromorphic_drivers::adapters::State::Davis346(state) => todo!(),
-            neuromorphic_drivers::adapters::State::Dvxplorer(state) => todo!(),
+            neuromorphic_drivers::adapters::State::Davis346(_) => todo!("DAVIS346 support"),
+            neuromorphic_drivers::adapters::State::Dvxplorer(_) => todo!("DVXplorer support"),
             neuromorphic_drivers::adapters::State::Evt3(state) => {
                 let mut data = [0u8; 54];
                 data[0..8].copy_from_slice(&self.system_time.to_le_bytes()); // 8
@@ -848,8 +848,8 @@ impl Recording {
         // 0 is the file version number (not a string terminator)
         raw_file.write_all(format!("{}\0", recordings::RAW_FILE_SIGNATURE).as_bytes())?;
         match adapter {
-            neuromorphic_drivers::adapters::Adapter::Davis346(adapter) => todo!(),
-            neuromorphic_drivers::adapters::Adapter::Dvxplorer(adapter) => todo!(),
+            neuromorphic_drivers::adapters::Adapter::Davis346(_) => todo!("DAVIS346 support"),
+            neuromorphic_drivers::adapters::Adapter::Dvxplorer(_) => todo!("DVXplorer support"),
             neuromorphic_drivers::adapters::Adapter::Evt3(adapter) => {
                 // format id (0 is EVT3)
                 raw_file.write_all(b"\0")?;
@@ -865,8 +865,8 @@ impl Recording {
         // 0 is the file version number (not a string terminator)
         index_file.write_all(format!("{}\0", recordings::INDEX_FILE_SIGNATURE).as_bytes())?;
         match adapter {
-            neuromorphic_drivers::adapters::Adapter::Davis346(_) => todo!(),
-            neuromorphic_drivers::adapters::Adapter::Dvxplorer(_) => todo!(),
+            neuromorphic_drivers::adapters::Adapter::Davis346(_) => todo!("DAVIS346 support"),
+            neuromorphic_drivers::adapters::Adapter::Dvxplorer(_) => todo!("DVXplorer support"),
             neuromorphic_drivers::adapters::Adapter::Evt3(_) => {
                 // format id (0 is EVT3)
                 index_file.write_all(b"\0")?;
@@ -1581,13 +1581,11 @@ impl Device {
                         &buffer_view.slice[buffer_view_offset..buffer_view_offset + position],
                     );
                     match events_lengths {
-                        neuromorphic_drivers::adapters::EventsLengths::Davis346(events_lengths) => {
-                            todo!()
+                        neuromorphic_drivers::adapters::EventsLengths::Davis346(_) => {
+                            todo!("DAVIS346 support")
                         }
-                        neuromorphic_drivers::adapters::EventsLengths::Dvxplorer(
-                            events_lengths,
-                        ) => {
-                            todo!()
+                        neuromorphic_drivers::adapters::EventsLengths::Dvxplorer(_) => {
+                            todo!("DVXplorer support")
                         }
                         neuromorphic_drivers::adapters::EventsLengths::Evt3(events_lengths) => {
                             data_buffer_on_event_count += events_lengths.on;
@@ -1653,11 +1651,11 @@ impl Device {
                                     { stack.lock().expect("packet stack mutex is poisoned").pop() };
                                 if let Some(mut buffer) = buffer {
                                     match data_buffer_start_state {
-                                        neuromorphic_drivers::adapters::State::Davis346(state) => {
-                                            todo!()
+                                        neuromorphic_drivers::adapters::State::Davis346(_) => {
+                                            todo!("DAVIS346 support")
                                         }
-                                        neuromorphic_drivers::adapters::State::Dvxplorer(state) => {
-                                            todo!()
+                                        neuromorphic_drivers::adapters::State::Dvxplorer(_) => {
+                                            todo!("DVXplorer support")
                                         }
                                         neuromorphic_drivers::adapters::State::Evt3(state) => {
                                             let data_length = data_buffer.len().min(
@@ -1928,10 +1926,10 @@ impl DeviceSampler {
             // sample camera data
             let (illuminance, temperature) = match self.inner.as_ref() {
                 neuromorphic_drivers::Device::InivationDavis346(_) => {
-                    todo!()
+                    todo!("DAVIS346 support")
                 }
                 neuromorphic_drivers::Device::InivationDvxplorer(_) => {
-                    todo!()
+                    todo!("DVXplorer support")
                 }
                 neuromorphic_drivers::Device::PropheseeEvk1Gen4(_)
                 | neuromorphic_drivers::Device::PropheseeEvk3Hd(_)

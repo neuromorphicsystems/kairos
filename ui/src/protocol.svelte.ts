@@ -37,7 +37,8 @@ const transportWorker = new Worker(transportWorkerUrl, {
     name: "transport-worker",
 });
 
-const sourceIdToDecoderAndPainter: Map<number, [Decoder, Painter]> = new Map();
+const sourceIdToDecoderAndPainter: Map<number, [Decoder, Painter, string]> =
+    new Map();
 const subscribedSourceIds: Set<number> = new Set();
 
 const decoder = new TextDecoder();
@@ -45,7 +46,11 @@ let workspaceLoaded = false;
 let savedWorkspace = "";
 
 setInterval(() => {
-    if (workspaceLoaded && appState.local.connectionStatus === "connected") {
+    if (
+        "kairos" in window &&
+        workspaceLoaded &&
+        appState.local.connectionStatus === "connected"
+    ) {
         const workspace = serializeWorkspace();
         if (workspace !== savedWorkspace) {
             savedWorkspace = workspace;
@@ -95,6 +100,20 @@ transportWorker.addEventListener("message", ({ data }) => {
             switch (message.type) {
                 case "SharedClientState": {
                     appState.shared = message.content;
+                    for (const [
+                        sourceId,
+                        [decoder, painter, key],
+                    ] of sourceIdToDecoderAndPainter) {
+                        const [deviceId, streamIndex] = JSON.parse(key);
+                        const currentKey = streamKey(deviceId, streamIndex);
+                        if (currentKey != null && currentKey !== key) {
+                            if (decoder instanceof Worker) {
+                                decoder.terminate();
+                            }
+                            painter.running = false;
+                            sourceIdToDecoderAndPainter.delete(sourceId);
+                        }
+                    }
                     for (const device of appState.shared.devices) {
                         for (
                             let streamIndex = 0;
@@ -145,8 +164,11 @@ transportWorker.addEventListener("message", ({ data }) => {
                             try {
                                 loadWorkspace(message.content);
                             } catch (error) {
+                                sendMessageToServer({
+                                    type: "BackupWorkspace",
+                                });
                                 toast.error(
-                                    `The saved workspace could not be loaded, the default workspace is used instead (${error.message})`,
+                                    `The saved workspace could not be loaded, the default workspace is used instead (${error.message}). A copy of the saved workspace is kept in workspace.json.backup in the preferences directory.`,
                                     { duration: Number.POSITIVE_INFINITY },
                                 );
                             }
@@ -279,10 +301,16 @@ function deviceIdAndStreamIndexToSourceId(
     return ((deviceId << 8) & 0xffffff) | (streamIndex & 0xff);
 }
 
-function startStream(
-    deviceId: number,
-    streamIndex: number,
-): [Decoder, Painter] {
+export function streamKey(deviceId: number, streamIndex: number): string {
+    const stream = appState.shared.devices.find(
+        device => device.id === deviceId,
+    )?.streams[streamIndex];
+    return stream == null
+        ? null
+        : JSON.stringify([deviceId, streamIndex, stream]);
+}
+
+function startStream(deviceId: number, streamIndex: number): Painter {
     const sourceId = deviceIdAndStreamIndexToSourceId(deviceId, streamIndex);
     let stream = null;
     for (const device of appState.shared.devices) {
@@ -301,7 +329,7 @@ function startStream(
     }
     const decoderAndPainter = sourceIdToDecoderAndPainter.get(sourceId);
     if (decoderAndPainter != null) {
-        return decoderAndPainter;
+        return decoderAndPainter[1];
     }
     if (stream.type === "Evt3") {
         const decoder = new Worker(evt3DecoderWorkerUrl, {
@@ -309,7 +337,11 @@ function startStream(
             name: `decoder-worker-source-${stream.sourceId}`,
         });
         const painter = new EventPainter(decoder, stream.width, stream.height);
-        sourceIdToDecoderAndPainter.set(sourceId, [decoder, painter]);
+        sourceIdToDecoderAndPainter.set(sourceId, [
+            decoder,
+            painter,
+            streamKey(deviceId, streamIndex),
+        ]);
         decoder.addEventListener("message", ({ data }) => {
             switch (data.type) {
                 case constants.DECODE_TO_MAIN_READY: {
@@ -349,7 +381,7 @@ function startStream(
                 }
             }
         });
-        return [decoder, painter];
+        return painter;
     } else if (stream.type === "Samples") {
         const charts: ChartProperties[] = [
             {
@@ -524,9 +556,13 @@ function startStream(
                 );
             },
         );
-        sourceIdToDecoderAndPainter.set(sourceId, [decoder, painter]);
+        sourceIdToDecoderAndPainter.set(sourceId, [
+            decoder,
+            painter,
+            streamKey(deviceId, streamIndex),
+        ]);
         subscribe(sourceId);
-        return [decoder, painter];
+        return painter;
     } else {
         throw new Error(`stream type ${stream.type} not implemented`);
     }
@@ -659,7 +695,7 @@ export function attach(
     overlay: HTMLElement,
     properties: EventDisplayProperties | SampleDisplayProperties,
 ): () => void {
-    const [_, painter] = startStream(deviceId, streamIndex);
+    const painter = startStream(deviceId, streamIndex);
     if (painter.type === "EventPainter") {
         if (properties.type !== "EventDisplayProperties") {
             throw new Error(

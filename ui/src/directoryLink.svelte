@@ -3,7 +3,7 @@
 
     const kairos = (
         window as Window & {
-            kairos?: { openPath: (path: string) => Promise<string> };
+            kairos?: { showItemInFolder: (path: string) => Promise<void> };
         }
     ).kairos;
 </script>
@@ -11,7 +11,7 @@
 {#if kairos == null}
     {path}
 {:else}
-    <button onclick={() => kairos.openPath(path)}>{path}</button>
+    <button onclick={() => kairos.showItemInFolder(path)}>{path}</button>
 {/if}
 
 <style>

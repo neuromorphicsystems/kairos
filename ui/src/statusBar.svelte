@@ -166,7 +166,7 @@
         }}
         role="none"
     >
-        <div class="label">Save workspace...</div>
+        <div class="label">Save workspace as...</div>
     </div>
     <div
         class="choice"

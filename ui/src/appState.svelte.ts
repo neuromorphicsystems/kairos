@@ -311,27 +311,33 @@ export function attachDisplays() {
                       };
         }
         if (
-            target?.deviceId === display.target?.deviceId &&
-            target?.streamIndex === display.target?.streamIndex
+            target?.deviceId !== display.target?.deviceId ||
+            target?.streamIndex !== display.target?.streamIndex
         ) {
-            continue;
+            display.target = target;
         }
-        display.target = target;
         if (
             target != null &&
             display.properties.type === "SampleDisplayProperties"
         ) {
             const previous = display.properties.namesAndRangesIndices;
-            display.properties.namesAndRangesIndices = defaultNamesAndRanges(
+            const namesAndRangesIndices = defaultNamesAndRanges(
                 devices.find(device => device.id === target.deviceId).streams[
                     target.streamIndex
                 ],
-            ).map(([name, rangeIndex]) => [
+            ).map(([name, rangeIndex]): [string, number] => [
                 name,
                 previous.find(([previousName]) => previousName === name)?.[1] ??
                     rangeIndex,
             ]);
-            display.properties.hash = utilities.nextUnique();
+            if (
+                JSON.stringify(namesAndRangesIndices) !==
+                JSON.stringify(previous)
+            ) {
+                display.properties.namesAndRangesIndices =
+                    namesAndRangesIndices;
+                display.properties.hash = utilities.nextUnique();
+            }
         }
     }
 }

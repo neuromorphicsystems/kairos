@@ -73,9 +73,6 @@ const BIAS_DESCRIPTIONS: { [key: string]: string } = {
     unknown_2: "<strong>Unknown 2</strong>. Not documented.",
 };
 
-// The bias list, its bounds and its defaults all come from the device at runtime
-// (the driver reads the bounds off the sensor when it opens it, and they differ
-// from one unit to the next), so nothing here is hardcoded per camera model.
 function biases(
     configuration: Configuration,
     biasesBounds: BiasesBounds,

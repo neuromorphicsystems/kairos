@@ -3,12 +3,11 @@
         "isolatedModules": true,
         "verbatimModuleSyntax": true,
         "lib": ["esnext", "DOM", "DOM.Iterable"],
-        "moduleResolution": "node",
+        "moduleResolution": "bundler",
         "module": "esnext",
         "noEmit": true,
-        "target": "esnext",
-        "ignoreDeprecations": "5.0"
+        "strict": false,
+        "target": "esnext"
     },
-    "files": ["build.js"],
     "include": ["src/**/*.ts", "src/**/*.svelte"]
 }

@@ -60,7 +60,7 @@ The macOS application is not notarized. Open it with right click > Open the firs
 
 # Desktop application
 
-The _./electron_ directory wraps the server and the interface in a desktop application. Like the server, it stores recordings in _kairos-data_ in the user's home directory.
+The _./electron_ directory wraps the server and the interface in a desktop application. Like the server, it stores recordings in _kairos-data_ in the user's home directory. The server exits when its standard input is a pipe and the pipe closes. The desktop application keeps such a pipe open, so the server stops and releases the cameras even if the application crashes.
 
 1. Build the interface and the server (see above).
 
@@ -78,19 +78,20 @@ The _./electron_ directory wraps the server and the interface in a desktop appli
 
     Run `npm start` instead of `npm run package` to run the application without packaging it.
 
-Pushing a tag that starts with `v` builds the installers for Linux, macOS, and Windows with GitHub Actions and attaches them to a GitHub release (see _Download_ above).
+Pushing a version tag (three numbers, for example `0.2.0`) builds the installers for Linux, macOS, and Windows with GitHub Actions and attaches them to a GitHub release (see _Download_ above).
 
 On Linux, Kairos needs _/etc/udev/rules.d/65-neuromorphic-drivers.rules_ to access USB cameras. If the file is missing, the desktop application asks for an administrator password with pkexec at startup, writes the output of `kairos --udev-rules` to it, and reloads the udev rules, so connected cameras work without replugging them. `kairos --udev-rules` prints `neuromorphic_drivers::UDEV_RULES`, hence the rules match the neuromorphic-drivers version in _Cargo.lock_.
 
 # Workspace
 
-The server saves the workspace to _workspace.json_ in the preferences directory whenever it changes. The workspace contains the data directory, the layout, the displays and their cameras, and the parameters of each camera (configuration and biases, lookback, autostop, autotrigger and trigger others). Cameras are identified by serial number.
+The desktop application saves the workspace to _workspace.json_ in the preferences directory whenever it changes. The interface does not do this in a browser, where several tabs may be open. The workspace contains the data directory, the layout, the displays and their cameras, and the parameters of each camera (configuration and biases, lookback, autostop, autotrigger and trigger others). Cameras are identified by serial number.
 
 - The server uses the data directory of the saved workspace when it starts, unless `--data-directory` is given. Without either, it uses _kairos-data_ in the user's home directory.
 - The interface restores the layout when it connects. If the camera of a display is not connected, the display shows the first available camera, and switches back when its camera connects.
+- If the saved workspace cannot be loaded, the interface uses the default workspace, and the server copies the saved file to _workspace.json.backup_ before it gets overwritten.
 - The server applies the saved parameters of a camera when it opens the camera, even if no interface is connected. If a camera fails to open with its saved configuration, the server opens it with its default configuration and reports the error.
 - Loading a workspace file switches to its data directory and applies its camera parameters to the connected cameras.
-- Reset workspace restores the default layout and the default parameters of the connected cameras, and forgets the parameters saved for other cameras. It keeps the data directory, and switches off the event rate limiter even if `--maximum-event-rate` is given.
+- Reset workspace restores the default layout and the default parameters of the connected cameras, and forgets the parameters saved for other cameras. It keeps the data directory.
 
 | Platform | Preferences directory                                   |
 | -------- | ------------------------------------------------------- |
@@ -106,25 +107,24 @@ Recordings are saved in _recordings_ in the data directory. Their names are the 
 
 ## Events (.raw.kai)
 
-| Byte       | Hex value | ASCII | Description                       |
-| ---------- | --------- | ----- | --------------------------------- |
-| 0          | `0x4B`    | `K`   | Magic number                      |
-| 1          | `0x41`    | `A`   | Magic number                      |
-| 2          | `0x49`    | `I`   | Magic number                      |
-| 3          | `0x52`    | `R`   | Magic number                      |
-| 4          | `0x4F`    | `O`   | Magic number                      |
-| 5          | `0x53`    | `S`   | Magic number                      |
-| 6          | `0x2D`    | `-`   | Magic number                      |
-| 7          | `0x52`    | `R`   | Magic number                      |
-| 8          | `0x41`    | `A`   | Magic number                      |
-| 9          | `0x57`    | `W`   | Magic number                      |
-| 10         | `0x00`    |       | Version number                    |
-| 11         | `0x00`    |       | Format id (`0` is EVT3)           |
-| 12         | [U0]      |       | Decoder state length (4 bytes LE) |
-| 13         | [U1]      |       | Decoder state length (4 bytes LE) |
-| 14         | [U2]      |       | Decoder state length (4 bytes LE) |
-| 15         | [U3]      |       | Decoder state length (4 bytes LE) |
-| 16..16 + U |           |       | Decoder state                     |
+| Byte | Hex value | ASCII | Description             |
+| ---- | --------- | ----- | ----------------------- |
+| 0    | `0x4B`    | `K`   | Magic number            |
+| 1    | `0x41`    | `A`   | Magic number            |
+| 2    | `0x49`    | `I`   | Magic number            |
+| 3    | `0x52`    | `R`   | Magic number            |
+| 4    | `0x4F`    | `O`   | Magic number            |
+| 5    | `0x53`    | `S`   | Magic number            |
+| 6    | `0x2D`    | `-`   | Magic number            |
+| 7    | `0x52`    | `R`   | Magic number            |
+| 8    | `0x41`    | `A`   | Magic number            |
+| 9    | `0x57`    | `W`   | Magic number            |
+| 10   | `0x00`    |       | Version number          |
+| 11   | `0x00`    |       | Format id (`0` is EVT3) |
+| 12   | [W0]      |       | Width (2 bytes LE)      |
+| 13   | [W1]      |       | Width (2 bytes LE)      |
+| 14   | [H0]      |       | Height (2 bytes LE)     |
+| 15   | [H1]      |       | Height (2 bytes LE)     |
 
 The rest of the file contains raw EVT3 data.
 
@@ -151,23 +151,23 @@ The rest of the file contains USB packets entries (packet offset in .raw.kai, co
 
 ## Samples (.samples.kai)
 
-| Byte | Hex value | ASCII | Description                       |
-| ---- | --------- | ----- | --------------------------------- |
-| 0    | `0x4B`    | `K`   | Magic number                      |
-| 1    | `0x41`    | `A`   | Magic number                      |
-| 2    | `0x49`    | `I`   | Magic number                      |
-| 3    | `0x52`    | `R`   | Magic number                      |
-| 4    | `0x4F`    | `O`   | Magic number                      |
-| 5    | `0x53`    | `S`   | Magic number                      |
-| 6    | `0x2D`    | `-`   | Magic number                      |
-| 7    | `0x53`    | `S`   | Magic number                      |
-| 8    | `0x41`    | `A`   | Magic number                      |
-| 9    | `0x4D`    | `M`   | Magic number                      |
-| 10   | `0x50`    | `P`   | Magic number                      |
-| 11   | `0x4C`    | `L`   | Magic number                      |
-| 11   | `0x45`    | `E`   | Magic number                      |
-| 11   | `0x53`    | `S`   | Magic number                      |
-| 12   | `0x00`    |       | Version number                    |
-| 13   | `0x00`    |       | Format id (`0` is Prophesee Gen4) |
+| Byte | Hex value | ASCII | Description                                                     |
+| ---- | --------- | ----- | --------------------------------------------------------------- |
+| 0    | `0x4B`    | `K`   | Magic number                                                    |
+| 1    | `0x41`    | `A`   | Magic number                                                    |
+| 2    | `0x49`    | `I`   | Magic number                                                    |
+| 3    | `0x52`    | `R`   | Magic number                                                    |
+| 4    | `0x4F`    | `O`   | Magic number                                                    |
+| 5    | `0x53`    | `S`   | Magic number                                                    |
+| 6    | `0x2D`    | `-`   | Magic number                                                    |
+| 7    | `0x53`    | `S`   | Magic number                                                    |
+| 8    | `0x41`    | `A`   | Magic number                                                    |
+| 9    | `0x4D`    | `M`   | Magic number                                                    |
+| 10   | `0x50`    | `P`   | Magic number                                                    |
+| 11   | `0x4C`    | `L`   | Magic number                                                    |
+| 12   | `0x45`    | `E`   | Magic number                                                    |
+| 13   | `0x53`    | `S`   | Magic number                                                    |
+| 14   | `0x00`    |       | Version number                                                  |
+| 15   | `0x00`    |       | Format id (`0` is time, timestamp, illuminance and temperature) |
 
 The rest of the file contains timestamped samples (illuminance and temperature).

@@ -98,6 +98,8 @@ const context = await esbuild.context({
                 warningFilter: warning =>
                     warning.code !== "state_referenced_locally",
             },
+            filterWarnings: warning =>
+                !warning.filename?.includes("node_modules"),
         }),
         {
             name: "webworker",

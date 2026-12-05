@@ -860,7 +860,9 @@ dependencies = [
 
 [[package]]
 name = "neuromorphic-drivers"
-version = "0.19.1"
+version = "0.19.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "98219e601e40c0e86a6c4e9b36b36f962a32558c1341b741f3c153932597c4b5"
 dependencies = [
  "bincode",
  "libc",

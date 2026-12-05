@@ -8,13 +8,14 @@
     "license": "MIT",
     "private": true,
     "main": "main.js",
+    "desktopName": "kairos.desktop",
     "scripts": {
         "start": "electron .",
         "package": "electron-builder --publish never"
     },
     "devDependencies": {
-        "electron": "44.3.0",
-        "electron-builder": "26.15.3"
+        "electron": "44.12.1",
+        "electron-builder": "26.18.0"
     },
     "build": {
         "appId": "org.neuromorphicsystems.kairos",
@@ -51,7 +52,8 @@
                 "deb"
             ],
             "category": "Science",
-            "maintainer": "International Centre for Neuromorphic Systems"
+            "maintainer": "International Centre for Neuromorphic Systems",
+            "syncDesktopName": true
         },
         "win": {
             "target": [

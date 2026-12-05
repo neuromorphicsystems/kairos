@@ -5,6 +5,7 @@
     import appState from "./appState.svelte";
     import EventDisplay from "./eventDisplay.svelte";
     import SampleDisplay from "./sampleDisplay.svelte";
+    import { streamKey } from "./protocol.svelte";
 
     let {
         id,
@@ -59,7 +60,7 @@
     }}
 >
     {#if display != null && display.target != null}
-        {#key `${display.target.deviceId}:${display.target.streamIndex}`}
+        {#key streamKey(display.target.deviceId, display.target.streamIndex)}
             {#key display.properties}
                 {#if display.properties.type === "EventDisplayProperties"}
                     <EventDisplay

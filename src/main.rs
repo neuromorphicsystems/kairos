@@ -54,6 +54,28 @@ fn preferences_directory_default_value() -> Option<std::path::PathBuf> {
     }
 }
 
+#[cfg(unix)]
+fn standard_input_is_pipe() -> bool {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::FileTypeExt;
+    std::io::stdin()
+        .as_fd()
+        .try_clone_to_owned()
+        .and_then(|descriptor| std::fs::File::from(descriptor).metadata())
+        .is_ok_and(|metadata| metadata.file_type().is_fifo() || metadata.file_type().is_socket())
+}
+
+#[cfg(windows)]
+fn standard_input_is_pipe() -> bool {
+    use std::os::windows::io::AsRawHandle;
+    const FILE_TYPE_PIPE: u32 = 3;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileType(handle: std::os::windows::io::RawHandle) -> u32;
+    }
+    unsafe { GetFileType(std::io::stdin().as_raw_handle()) == FILE_TYPE_PIPE }
+}
+
 #[derive(clap::Parser, Debug)]
 #[command(version, about, long_about = None)]
 struct Args {
@@ -71,9 +93,6 @@ struct Args {
 
     #[arg(short = 'd', long)]
     data_directory: Option<std::path::PathBuf>,
-
-    #[arg(short = 'r', long)]
-    maximum_event_rate: Option<u32>,
 
     #[arg(long)]
     preferences_directory: Option<std::path::PathBuf>,
@@ -281,6 +300,12 @@ async fn main() -> Result<(), anyhow::Error> {
             Err(error) => error.raw_os_error().unwrap_or(1),
         });
     }
+    if standard_input_is_pipe() {
+        std::thread::spawn(|| {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            std::process::exit(0);
+        });
+    }
     let tcp_listener =
         tokio::net::TcpListener::bind((std::net::Ipv4Addr::new(0, 0, 0, 0), args.http_port))
             .await?;
@@ -459,42 +484,16 @@ async fn main() -> Result<(), anyhow::Error> {
                         let mut devices_and_proxies = Vec::with_capacity(new_listed_devices.len());
                         let mut errors = Vec::new();
                         for (listed_device, camera) in new_listed_devices {
-                            let open = |configuration: Option<
-                                neuromorphic_drivers::Configuration,
-                            >| {
-                                let configuration = match listed_device.device_type {
-                                    neuromorphic_drivers::Type::PropheseeEvk4
-                                        if configuration.is_some()
-                                            || args.maximum_event_rate.is_some() =>
-                                    {
-                                        let mut configuration = match configuration {
-                                            Some(neuromorphic_drivers::Configuration::PropheseeEvk4(
-                                                configuration,
-                                            )) => configuration,
-                                            _ => neuromorphic_drivers::prophesee_evk4::DEFAULT_CONFIGURATION,
-                                        };
-                                        configuration.rate_limiter =
-                                            args.maximum_event_rate.map(|maximum_event_rate| {
-                                                neuromorphic_drivers::prophesee_evk4::RateLimiter {
-                                                    reference_period_us: 200,
-                                                    maximum_events_per_period: maximum_event_rate
-                                                        / 5000,
-                                                }
-                                            });
-                                        Some(neuromorphic_drivers::Configuration::PropheseeEvk4(
-                                            configuration,
-                                        ))
-                                    }
-                                    _ => configuration,
+                            let open =
+                                |configuration: Option<neuromorphic_drivers::Configuration>| {
+                                    let (flag, event_loop) =
+                                        neuromorphic_drivers::flag_and_event_loop()
+                                            .map_err(|error| error.to_string())?;
+                                    listed_device
+                                        .open(configuration, None, event_loop, flag.clone())
+                                        .map(|device| (device, flag))
+                                        .map_err(|error| error.to_string())
                                 };
-                                let (flag, event_loop) =
-                                    neuromorphic_drivers::flag_and_event_loop()
-                                        .map_err(|error| error.to_string())?;
-                                listed_device
-                                    .open(configuration, None, event_loop, flag.clone())
-                                    .map(|device| (device, flag))
-                                    .map_err(|error| error.to_string())
-                            };
                             let opened = match open(
                                 camera.as_ref().map(|camera| camera.configuration.clone()),
                             ) {

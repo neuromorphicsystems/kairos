@@ -328,6 +328,7 @@ class EventPainter {
     contextsAndIds: [Context, number][];
     buffersAndTimes: [ArrayBuffer, number, string][];
     previousTimestamp: number;
+    running: boolean;
 
     constructor(decoder: Worker, width: number, height: number) {
         this.type = "EventPainter";
@@ -338,12 +339,16 @@ class EventPainter {
         this.contextsAndIds = [];
         this.buffersAndTimes = [];
         this.previousTimestamp = null;
+        this.running = true;
         requestAnimationFrame(timestamp => {
             this.tick(timestamp);
         });
     }
 
     tick(timestamp: number) {
+        if (!this.running) {
+            return;
+        }
         let frameCount = this.buffersAndTimes.length;
         if (this.previousTimestamp != null) {
             const elapsed = timestamp - this.previousTimestamp;

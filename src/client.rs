@@ -481,11 +481,9 @@ async fn handle_client_message(
             Ok(())
         }
         protocol::ClientMessage::SaveWorkspace { workspace } => {
-            let workspace_path = context.lock().await.workspace_path.clone();
-            if let Some(workspace_path) = workspace_path {
-                let result = write_workspace(&workspace_path, &workspace);
-                let mut context_guard = context.lock().await;
-                match result {
+            let mut context_guard = context.lock().await;
+            if let Some(workspace_path) = context_guard.workspace_path.clone() {
+                match write_workspace(&workspace_path, &workspace) {
                     Ok(()) => {
                         context_guard.workspace_error_reported = false;
                         context_guard.workspace_cameras = protocol::workspace_cameras(&workspace);
@@ -503,6 +501,23 @@ async fn handle_client_message(
                                 println!("broadcast_shared_client_state error: {error:?}");
                             }
                         }
+                    }
+                }
+            }
+            Ok(())
+        }
+        protocol::ClientMessage::BackupWorkspace => {
+            let mut context_guard = context.lock().await;
+            if let Some(workspace_path) = context_guard.workspace_path.clone() {
+                let backup_path = workspace_path.with_extension("json.backup");
+                if let Err(error) = std::fs::copy(&workspace_path, &backup_path) {
+                    context_guard.shared_client_state.errors.push(format!(
+                        "Copying the saved workspace to \"{}\" failed ({})",
+                        backup_path.to_string_lossy(),
+                        error
+                    ));
+                    if let Err(error) = context_guard.broadcast_shared_client_state() {
+                        println!("broadcast_shared_client_state error: {error:?}");
                     }
                 }
             }

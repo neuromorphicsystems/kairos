@@ -1,11 +1,11 @@
 import * as constants from "./constants";
 import * as utilities from "./utilities";
 
-// @ts-ignore
 import extension_binary from "../extension/build/extension_bg.wasm";
 import init, * as extension from "../extension/build/extension";
 
 (async () => {
+    // @ts-ignore
     const module = await init({ module_or_path: extension_binary.buffer });
     const renderer = new extension.Renderer(1280, 720, 1 << 22);
     const ts_and_ons_pointer_byte_length =

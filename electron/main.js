@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 
+const PORT_TIMEOUT = 10000;
 const READY_TIMEOUT = 30000;
 const READY_INTERVAL = 200;
 
@@ -18,7 +19,6 @@ function backendPath() {
 }
 
 function waitForHttpPort() {
-    const deadline = Date.now() + READY_TIMEOUT;
     return new Promise((resolve, reject) => {
         let pending = "";
         const onData = data => {
@@ -37,11 +37,15 @@ function waitForHttpPort() {
         backend.on("exit", () =>
             reject(new Error("the Kairos backend stopped during startup")),
         );
-        setTimeout(() => {
-            if (Date.now() > deadline) {
-                reject(new Error("the Kairos backend did not report a port"));
-            }
-        }, READY_TIMEOUT);
+        setTimeout(
+            () =>
+                reject(
+                    new Error(
+                        `the Kairos backend did not report its port within ${PORT_TIMEOUT / 1000} s`,
+                    ),
+                ),
+            PORT_TIMEOUT,
+        );
     });
 }
 
@@ -124,7 +128,7 @@ function startBackend() {
             "--preferences-directory",
             app.getPath("userData"),
         ],
-        { stdio: ["ignore", "pipe", "inherit"], windowsHide: true },
+        { stdio: ["pipe", "pipe", "inherit"], windowsHide: true },
     );
     backend.on("exit", (code, signal) => {
         backend = null;
@@ -166,7 +170,9 @@ function createWindow(httpPort) {
     return window;
 }
 
-ipcMain.handle("open-path", (_, directory) => shell.openPath(directory));
+ipcMain.handle("show-item-in-folder", (_, directory) =>
+    shell.showItemInFolder(directory),
+);
 
 app.on("window-all-closed", () => {
     app.quit();

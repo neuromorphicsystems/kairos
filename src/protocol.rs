@@ -214,6 +214,7 @@ pub enum ClientMessage {
     SaveWorkspace {
         workspace: String,
     },
+    BackupWorkspace,
     SetDataDirectory {
         data_directory: String,
     },
