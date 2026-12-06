@@ -1,7 +1,7 @@
 {
     "name": "kairos",
     "productName": "Kairos",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "description": "Event camera acquisition and recording",
     "author": "International Centre for Neuromorphic Systems",
     "homepage": "https://github.com/neuromorphicsystems/kairos",
