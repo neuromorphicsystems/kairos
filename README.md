@@ -31,8 +31,8 @@
 - Debian and Ubuntu:
 
     ```sh
-    wget https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-linux-$(dpkg --print-architecture).deb
-    sudo apt install ./Kairos-linux-$(dpkg --print-architecture).deb
+    wget -O kairos.deb https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-linux-$(dpkg --print-architecture).deb
+    sudo apt install ./kairos.deb
     ```
 
 - Other Linux distributions (the AppImage needs FUSE 2):

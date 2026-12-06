@@ -95,7 +95,7 @@ function installUdevRules() {
         [
             "/bin/sh",
             "-c",
-            `cat > ${destination} && udevadm control --reload-rules && udevadm trigger --subsystem-match=usb`,
+            `umask 022 && cat > ${destination} && udevadm control --reload-rules && udevadm trigger --subsystem-match=usb`,
         ],
         {
             input: childProcess.execFileSync(backendPath(), ["--udev-rules"]),
