@@ -31,7 +31,7 @@
 - Debian and Ubuntu:
 
     ```sh
-    curl -fLO https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-linux-$(dpkg --print-architecture).deb
+    wget https://github.com/neuromorphicsystems/kairos/releases/latest/download/Kairos-linux-$(dpkg --print-architecture).deb
     sudo apt install ./Kairos-linux-$(dpkg --print-architecture).deb
     ```
 

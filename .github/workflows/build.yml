@@ -20,9 +20,8 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: actions/setup-node@v7.2.0
         with:
@@ -32,11 +31,6 @@ jobs:
           workspaces: |
             .
             ui/extension
-      - name: Install Linux dependencies
-        if: startsWith(matrix.os, 'ubuntu')
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes libusb-1.0-0-dev libudev-dev
       - uses: cargo-bins/cargo-binstall@v1.29.0
       - name: Install wasm-bindgen
         run: cargo binstall --no-confirm --force wasm-bindgen-cli@${{ env.WASM_BINDGEN_VERSION }}
@@ -46,7 +40,17 @@ jobs:
           npm ci
           npm run build
       - name: Build the backend
+        if: "!startsWith(matrix.os, 'ubuntu')"
         run: cargo build --release
+      - name: Build the backend on Ubuntu 20.04 (glibc 2.31)
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          docker run --rm --volume "$PWD:/kairos" --workdir /kairos --env DEBIAN_FRONTEND=noninteractive ubuntu:20.04 sh -c "
+            apt-get update &&
+            apt-get install --yes --no-install-recommends ca-certificates curl gcc libc6-dev pkg-config libudev-dev &&
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- --default-toolchain=stable --profile=minimal -y &&
+            /root/.cargo/bin/cargo build --release"
+          sudo chown -R "$(id -u):$(id -g)" target
       - name: Stage the backend
         working-directory: electron
         shell: bash
